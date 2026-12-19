@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Africa Cup Live - Host Control Panel</title>
+<style>
+  :root { --bg:#0d0f14; --card:#171a22; --line:#2a2f3b; --txt:#eef1f6; --mut:#98a0b3; --pink:#fe2c55; --cyan:#25f4ee; --gold:#ffc93c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:22px; letter-spacing:.5px; }
+  header h1 span { color:var(--gold); }
+  header a { color:var(--cyan); margin-left:auto; }
+  main { display:grid; grid-template-columns: 1fr 1fr; gap:18px; padding:18px 24px; max-width:1500px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .card h2 { margin:0 0 12px; font-size:16px; color:var(--mut); text-transform:uppercase; letter-spacing:1px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:8px 0 4px; }
+  input, select { width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:#0f1218; color:var(--txt); font-size:15px; }
+  button { cursor:pointer; border:0; border-radius:9px; padding:9px 14px; font-weight:700; font-size:14px; background:#2a3040; color:#fff; }
+  button:hover { filter:brightness(1.15); }
+  button.primary { background:var(--pink); }
+  button.warn { background:#b7791f; }
+  button.danger { background:#7a2330; }
+  button.t1 { background:#8a6a10; } button.t2 { background:#9c2a6e; } button.t3 { background:#0e6f8a; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:#0f1218; border:1px solid var(--line); font-size:13px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#777; display:inline-block; }
+  .dot.on { background:#22c55e; } .dot.wait { background:#f59e0b; } .dot.err { background:#ef4444; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:6px 4px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  td.btns { text-align:right; white-space:nowrap; }
+  td.btns button { padding:6px 9px; margin-left:3px; font-size:13px; }
+  #scoresWrap, #testsWrap { max-height:520px; overflow:auto; }
+  #flagPrev { width:64px; height:43px; border-radius:6px; border:1px solid rgba(255,255,255,.35); background:#333; flex:none; }
+  #log { height:420px; overflow:auto; background:#0b0d12; border:1px solid var(--line); border-radius:10px; padding:8px 10px; font:13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  #log div { border-bottom:1px dashed #1d2230; padding:2px 0; }
+  .k-gift, .k-test, .k-demo { color:#ffd27a; } .k-chat, .k-join { color:#8fe3ff; } .k-win { color:#7CFC98; font-weight:700; } .k-error { color:#ff7b7b; } .k-ignored { color:#8a90a0; } .k-system { color:#c9b6ff; }
+  .msg { margin-top:8px; min-height:20px; font-size:14px; }
+  .msg.err { color:#ff7b7b; } .msg.ok { color:#7CFC98; }
+  .hint { color:var(--mut); font-size:13px; margin-top:8px; }
+  .tiers { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; font-size:13px; }
+  .tiers span { padding:3px 9px; border-radius:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏁 <span>AFRICA CUP LIVE</span> · Host Control Panel · 54 African countries</h1>
+  <a href="/" target="_blank">Open the game screen ↗</a>
+</header>
+<main>
+  <section class="card">
+    <h2>TikTok Live connection</h2>
+    <div class="row">
+      <span class="pill"><span id="ttDot" class="dot"></span> TikTok: <b id="ttState">…</b></span>
+      <span class="pill">Demo mode: <b id="demoState">…</b></span>
+      <span class="pill">Game screens open: <b id="clients">0</b></span>
+    </div>
+    <label for="username">Your TikTok username (you must be LIVE)</label>
+    <input id="username" placeholder="e.g. mytiktokname" autocomplete="off">
+    <label for="apikey">EulerStream API key (optional)</label>
+    <input id="apikey" placeholder="optional - from eulerstream.com" autocomplete="off" type="password">
+    <div class="row">
+      <button class="primary" id="btnConnect">Connect to my LIVE</button>
+      <button id="btnDisconnect">Disconnect</button>
+      <button class="warn" id="btnDemo">Toggle Demo Mode</button>
+    </div>
+    <div class="msg" id="connMsg"></div>
+    <p class="hint">When you connect successfully, Demo Mode turns off automatically so only real gifts move the cars. Start your TikTok LIVE first, then connect.</p>
+  </section>
+
+  <section class="card">
+    <h2>Leaderboard (all 54 countries)</h2>
+    <div id="scoresWrap"><table id="scores"></table></div>
+    <div class="row"><button class="danger" id="btnReset">Reset leaderboard</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Send a test gift to any country</h2>
+    <label for="search">Search a country (English or French name, code)</label>
+    <input id="search" placeholder="e.g. senegal, tchad, kenya, rw…" autocomplete="off">
+    <div class="row">
+      <canvas id="flagPrev" width="128" height="86"></canvas>
+      <select id="country" style="flex:1"></select>
+    </div>
+    <div class="row" id="anyBtns"></div>
+    <div class="tiers">
+      <span style="background:#2a3040">1–4 coins: boost</span>
+      <span style="background:#8a6a10">5–29: SUPER</span>
+      <span style="background:#9c2a6e">30–99: MEGA</span>
+      <span style="background:#0e6f8a">100+: HYPER</span>
+    </div>
+    <div class="row">
+      <input id="chatTest" placeholder="Test chat: type a country, e.g. Sénégal or Kenya" style="flex:1">
+      <button id="btnChat">Send test chat</button>
+    </div>
+
+    <h2 style="margin-top:20px">Quick test gifts · default top 12 (Cameroon + neighbours)</h2>
+    <div id="testsWrap"><table id="tests"></table></div>
+    <p class="hint">The 12 default gifts boost their mapped country. Viewers can also type any of the 54 African countries in chat to join that team; then any gift they send boosts their country, which jumps into the visible top 12.</p>
+  </section>
+
+  <section class="card">
+    <h2>Live event log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script src="flags.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let cfg = null, lastStatus = null;
+  function flagImg(code, w = 34, h = 23) {
+    const cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
+    window.ACRFlags.drawFlag(cv.getContext('2d'), code, 0, 0, w * 2, h * 2);
+    return '<img alt="" src="' + cv.toDataURL() + '" style="width:' + w + 'px;height:' + h + 'px;border-radius:4px;vertical-align:middle;margin-right:8px;border:1px solid rgba(255,255,255,.3)">';
+  }
+  function preview() {
+    const c = cfg.countries.find((c) => c.id === $('country').value); if (!c) return;
+    const cv = $('flagPrev'); const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height);
+    window.ACRFlags.drawFlag(x, c.code, 2, 2, cv.width - 4, cv.height - 4);
+  }
+  async function api(path, body) {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return r.json();
+  }
+  function addLog(e) {
+    const d = document.createElement('div');
+    d.className = 'k-' + e.kind;
+    d.textContent = new Date(e.time).toLocaleTimeString() + '  ' + e.text;
+    const log = $('log'); const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+    log.appendChild(d); while (log.children.length > 300) log.removeChild(log.firstChild);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  function render(s) {
+    lastStatus = s;
+    const st = s.tiktok.status;
+    $('ttState').textContent = st + (s.tiktok.username ? ' (@' + s.tiktok.username + ')' : '') + (s.tiktok.error ? ' - ' + s.tiktok.error : '');
+    $('ttDot').className = 'dot ' + (st === 'connected' ? 'on' : st === 'connecting' ? 'wait' : st === 'error' ? 'err' : '');
+    $('demoState').textContent = s.demoMode ? 'ON (simulated gifts)' : 'OFF';
+    $('clients').textContent = s.clients;
+    $('scores').innerHTML = cfg.countries.map((c) => ({ c, n: s.scores[c.id] || 0 })).sort((a, b) => b.n - a.n || a.c.name.localeCompare(b.c.name))
+      .map(({ c, n }) => '<tr><td>' + flagImg(c.code) + c.name + '</td><td style="text-align:right"><b>' + n + '</b></td></tr>').join('');
+  }
+  async function refresh() { try { render(await api('/api/status')); } catch {} }
+
+  const COINS = [[1, ''], [5, 't1'], [10, 't1'], [30, 't2'], [100, 't3']];
+  const coinLabel = (n) => n + 'c' + (n >= 100 ? ' HYPER' : n >= 30 ? ' MEGA' : n >= 5 ? ' SUPER' : '');
+  function fillSelect(filter) {
+    const f = (filter || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const prev = $('country').value;
+    const list = cfg.countries.filter((c) => !f || (c.name + ' ' + c.code + ' ' + (c.aliases || []).join(' ')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(f));
+    $('country').innerHTML = list.map((c) => '<option value="' + c.id + '">' + c.name + ' (' + c.code + ')' + (c.giftName ? ' · gift: ' + c.giftName : '') + '</option>').join('');
+    if (list.some((c) => c.id === prev)) $('country').value = prev;
+    preview();
+  }
+  async function init() {
+    cfg = await api('/api/config');
+    fillSelect('');
+    $('anyBtns').innerHTML = COINS.map(([n, cls]) => '<button class="' + cls + '" data-n="' + n + '">' + coinLabel(n) + '</button>').join('');
+    $('anyBtns').onclick = async (ev) => { const b = ev.target.closest('button'); if (!b) return; await api('/api/test-gift', { countryId: $('country').value, coins: Number(b.dataset.n) }); };
+    $('search').oninput = () => fillSelect($('search').value);
+    $('country').onchange = preview;
+    $('tests').innerHTML = cfg.countries.filter((c) => c.giftName).map((c) => '<tr><td>' + flagImg(c.code) + '<b>' + (c.shortName || c.name) + '</b> <span style="color:#98a0b3">· ' + c.giftName + '</span></td><td class="btns">' +
+      COINS.map(([n, cls]) => '<button class="' + cls + '" data-c="' + c.id + '" data-n="' + n + '">' + n + 'c</button>').join('') + '</td></tr>').join('');
+    $('tests').onclick = async (ev) => { const b = ev.target.closest('button'); if (!b) return; await api('/api/test-gift', { countryId: b.dataset.c, coins: Number(b.dataset.n) }); };
+    const s = await api('/api/status'); render(s); (s.log || []).forEach(addLog);
+    setInterval(refresh, 2000);
+  }
+  $('btnConnect').onclick = async () => {
+    $('connMsg').className = 'msg'; $('connMsg').textContent = 'Connecting…';
+    const r = await api('/api/connect', { username: $('username').value, eulerApiKey: $('apikey').value || undefined });
+    $('connMsg').className = 'msg ' + (r.ok ? 'ok' : 'err');
+    $('connMsg').textContent = r.ok ? 'Connected! Real gifts now boost the cars.' : 'Could not connect: ' + r.error;
+    refresh();
+  };
+  $('btnDisconnect').onclick = async () => { await api('/api/disconnect', {}); refresh(); };
+  $('btnDemo').onclick = async () => { await api('/api/demo', { enabled: !(lastStatus && lastStatus.demoMode) }); refresh(); };
+  $('btnReset').onclick = async () => { if (confirm('Reset all leaderboard scores to 0?')) { await api('/api/reset-scores', {}); refresh(); } };
+  $('btnChat').onclick = async () => { await api('/api/test-chat', { comment: $('chatTest').value, sender: 'host_test' }); };
+  init();
+
+  function openWs() {
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.type === 'log') addLog(m.entry); if (m.type === 'status' || m.type === 'scores') refresh(); } catch {} };
+    ws.onclose = () => setTimeout(openWs, 2000);
+  }
+  openWs();
+})();
+</script>
+</body>
+</html>

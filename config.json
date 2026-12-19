@@ -1,0 +1,994 @@
+{
+  "title": "AFRICA CUP LIVE",
+  "visibleLanes": 12,
+  "countries": [
+    {
+      "id": "cameroon",
+      "name": "Cameroon",
+      "code": "CM",
+      "colors": [
+        "#007A5E",
+        "#CE1126",
+        "#FCD116"
+      ],
+      "aliases": [
+        "cameroon",
+        "cameroun",
+        "cm",
+        "237"
+      ],
+      "giftName": "Rose",
+      "giftIcon": "🌹",
+      "defaultSlot": 1
+    },
+    {
+      "id": "nigeria",
+      "name": "Nigeria",
+      "code": "NG",
+      "colors": [
+        "#008751",
+        "#FFFFFF",
+        "#008751"
+      ],
+      "aliases": [
+        "nigeria",
+        "ng",
+        "naija",
+        "9ja",
+        "234"
+      ],
+      "giftName": "TikTok",
+      "giftIcon": "🎵",
+      "defaultSlot": 2
+    },
+    {
+      "id": "chad",
+      "name": "Chad",
+      "code": "TD",
+      "colors": [
+        "#002664",
+        "#FECB00",
+        "#C60C30"
+      ],
+      "aliases": [
+        "chad",
+        "tchad",
+        "td",
+        "235"
+      ],
+      "giftName": "Ice Cream Cone",
+      "giftIcon": "🍦",
+      "defaultSlot": 3
+    },
+    {
+      "id": "car",
+      "name": "Central African Republic",
+      "code": "CF",
+      "colors": [
+        "#003082",
+        "#FFFFFF",
+        "#289728",
+        "#FFCE00",
+        "#D21034"
+      ],
+      "aliases": [
+        "central african republic",
+        "central african rep",
+        "central africa",
+        "centrafrique",
+        "republique centrafricaine",
+        "car",
+        "rca",
+        "cf",
+        "236"
+      ],
+      "shortName": "CAR",
+      "trackName": "CENTRAL AFRICAN REP.",
+      "giftName": "Finger Heart",
+      "giftIcon": "🫰",
+      "defaultSlot": 4
+    },
+    {
+      "id": "congo",
+      "name": "Republic of the Congo",
+      "code": "CG",
+      "colors": [
+        "#009543",
+        "#FBDE4A",
+        "#DC241F"
+      ],
+      "aliases": [
+        "republic of the congo",
+        "republic of congo",
+        "congo",
+        "congo brazzaville",
+        "brazza",
+        "brazzaville",
+        "cg",
+        "242"
+      ],
+      "shortName": "Congo",
+      "trackName": "CONGO",
+      "giftName": "GG",
+      "giftIcon": "🎮",
+      "defaultSlot": 5
+    },
+    {
+      "id": "gabon",
+      "name": "Gabon",
+      "code": "GA",
+      "colors": [
+        "#009E60",
+        "#FCD116",
+        "#3A75C4"
+      ],
+      "aliases": [
+        "gabon",
+        "ga",
+        "241"
+      ],
+      "giftName": "Heart Me",
+      "giftIcon": "💖",
+      "defaultSlot": 6
+    },
+    {
+      "id": "eqguinea",
+      "name": "Equatorial Guinea",
+      "code": "GQ",
+      "colors": [
+        "#3E9A00",
+        "#FFFFFF",
+        "#E32118",
+        "#0073CE"
+      ],
+      "aliases": [
+        "equatorial guinea",
+        "guinee equatoriale",
+        "guinee equ",
+        "eq guinea",
+        "eqguinea",
+        "malabo",
+        "gq",
+        "240"
+      ],
+      "shortName": "Eq. Guinea",
+      "trackName": "EQUATORIAL GUINEA",
+      "giftName": "Doughnut",
+      "giftIcon": "🍩",
+      "defaultSlot": 7
+    },
+    {
+      "id": "drcongo",
+      "name": "DR Congo",
+      "code": "CD",
+      "colors": [
+        "#007FFF",
+        "#F7D618",
+        "#CE1021"
+      ],
+      "aliases": [
+        "dr congo",
+        "drcongo",
+        "drc",
+        "rdc",
+        "rd congo",
+        "democratic republic of congo",
+        "democratic republic of the congo",
+        "congo kinshasa",
+        "kinshasa",
+        "cd",
+        "243"
+      ],
+      "giftName": "Perfume",
+      "giftIcon": "🧴",
+      "defaultSlot": 8
+    },
+    {
+      "id": "benin",
+      "name": "Benin",
+      "code": "BJ",
+      "colors": [
+        "#008751",
+        "#FCD116",
+        "#E8112D"
+      ],
+      "aliases": [
+        "benin",
+        "bénin",
+        "dahomey",
+        "bj",
+        "229"
+      ],
+      "giftName": "Tennis",
+      "giftIcon": "🎾",
+      "defaultSlot": 9
+    },
+    {
+      "id": "togo",
+      "name": "Togo",
+      "code": "TG",
+      "colors": [
+        "#006A4E",
+        "#FFCE00",
+        "#D21034"
+      ],
+      "aliases": [
+        "togo",
+        "tg",
+        "228"
+      ],
+      "giftName": "Mishka Bear",
+      "giftIcon": "🧸",
+      "defaultSlot": 10
+    },
+    {
+      "id": "ghana",
+      "name": "Ghana",
+      "code": "GH",
+      "colors": [
+        "#CE1126",
+        "#FCD116",
+        "#006B3F"
+      ],
+      "aliases": [
+        "ghana",
+        "gh",
+        "233"
+      ],
+      "giftName": "Cap",
+      "giftIcon": "🧢",
+      "defaultSlot": 11
+    },
+    {
+      "id": "ivorycoast",
+      "name": "Ivory Coast",
+      "code": "CI",
+      "colors": [
+        "#F77F00",
+        "#FFFFFF",
+        "#009E60"
+      ],
+      "aliases": [
+        "ivory coast",
+        "ivorycoast",
+        "cote d'ivoire",
+        "cote divoire",
+        "cote d ivoire",
+        "ci",
+        "225"
+      ],
+      "giftName": "Flame Heart",
+      "giftIcon": "❤️‍🔥",
+      "defaultSlot": 12
+    },
+    {
+      "id": "algeria",
+      "name": "Algeria",
+      "code": "DZ",
+      "colors": [
+        "#006233",
+        "#FFFFFF",
+        "#D21034"
+      ],
+      "aliases": [
+        "algeria",
+        "algerie",
+        "dz",
+        "213"
+      ]
+    },
+    {
+      "id": "angola",
+      "name": "Angola",
+      "code": "AO",
+      "colors": [
+        "#CC092F",
+        "#000000",
+        "#FFCB00"
+      ],
+      "aliases": [
+        "angola",
+        "ao",
+        "244"
+      ]
+    },
+    {
+      "id": "botswana",
+      "name": "Botswana",
+      "code": "BW",
+      "colors": [
+        "#75AADB",
+        "#FFFFFF",
+        "#000000"
+      ],
+      "aliases": [
+        "botswana",
+        "bw",
+        "267"
+      ]
+    },
+    {
+      "id": "burkinafaso",
+      "name": "Burkina Faso",
+      "code": "BF",
+      "colors": [
+        "#EF2B2D",
+        "#009E49",
+        "#FCD116"
+      ],
+      "aliases": [
+        "burkina faso",
+        "burkinafaso",
+        "burkina",
+        "bf",
+        "226"
+      ]
+    },
+    {
+      "id": "burundi",
+      "name": "Burundi",
+      "code": "BI",
+      "colors": [
+        "#CE1126",
+        "#1EB53A",
+        "#FFFFFF"
+      ],
+      "aliases": [
+        "burundi",
+        "bi",
+        "257"
+      ]
+    },
+    {
+      "id": "caboverde",
+      "name": "Cabo Verde",
+      "code": "CV",
+      "colors": [
+        "#003893",
+        "#FFFFFF",
+        "#CF2027"
+      ],
+      "aliases": [
+        "cabo verde",
+        "cape verde",
+        "cap vert",
+        "cv",
+        "238"
+      ]
+    },
+    {
+      "id": "comoros",
+      "name": "Comoros",
+      "code": "KM",
+      "colors": [
+        "#FFC61E",
+        "#FFFFFF",
+        "#CE1126",
+        "#3A75C4",
+        "#3D8E33"
+      ],
+      "aliases": [
+        "comoros",
+        "comores",
+        "km",
+        "269"
+      ]
+    },
+    {
+      "id": "djibouti",
+      "name": "Djibouti",
+      "code": "DJ",
+      "colors": [
+        "#6AB2E7",
+        "#12AD2B",
+        "#FFFFFF",
+        "#D7141A"
+      ],
+      "aliases": [
+        "djibouti",
+        "dj",
+        "253"
+      ]
+    },
+    {
+      "id": "egypt",
+      "name": "Egypt",
+      "code": "EG",
+      "colors": [
+        "#CE1126",
+        "#FFFFFF",
+        "#000000",
+        "#C09300"
+      ],
+      "aliases": [
+        "egypt",
+        "egypte",
+        "eg",
+        "misr",
+        "masr",
+        "20"
+      ]
+    },
+    {
+      "id": "eritrea",
+      "name": "Eritrea",
+      "code": "ER",
+      "colors": [
+        "#EA0437",
+        "#12AD2B",
+        "#4189DD",
+        "#FFC726"
+      ],
+      "aliases": [
+        "eritrea",
+        "erythree",
+        "er",
+        "291"
+      ]
+    },
+    {
+      "id": "eswatini",
+      "name": "Eswatini",
+      "code": "SZ",
+      "colors": [
+        "#3E5EB9",
+        "#FFD900",
+        "#B10C0C"
+      ],
+      "aliases": [
+        "eswatini",
+        "swaziland",
+        "sz",
+        "268"
+      ]
+    },
+    {
+      "id": "ethiopia",
+      "name": "Ethiopia",
+      "code": "ET",
+      "colors": [
+        "#078930",
+        "#FCDD09",
+        "#DA121A",
+        "#0F47AF"
+      ],
+      "aliases": [
+        "ethiopia",
+        "ethiopie",
+        "et",
+        "251"
+      ]
+    },
+    {
+      "id": "gambia",
+      "name": "Gambia",
+      "code": "GM",
+      "colors": [
+        "#CE1126",
+        "#FFFFFF",
+        "#0C1C8C",
+        "#3A7728"
+      ],
+      "aliases": [
+        "gambia",
+        "gambie",
+        "gm",
+        "220"
+      ]
+    },
+    {
+      "id": "guinea",
+      "name": "Guinea",
+      "code": "GN",
+      "colors": [
+        "#CE1126",
+        "#FCD116",
+        "#009460"
+      ],
+      "aliases": [
+        "guinea",
+        "guinee",
+        "guinee conakry",
+        "gn",
+        "224"
+      ]
+    },
+    {
+      "id": "guineabissau",
+      "name": "Guinea-Bissau",
+      "code": "GW",
+      "colors": [
+        "#CE1126",
+        "#FCD116",
+        "#009E49",
+        "#000000"
+      ],
+      "aliases": [
+        "guinea-bissau",
+        "guinea bissau",
+        "guinee bissau",
+        "gw",
+        "245"
+      ]
+    },
+    {
+      "id": "kenya",
+      "name": "Kenya",
+      "code": "KE",
+      "colors": [
+        "#000000",
+        "#BB0000",
+        "#006600"
+      ],
+      "aliases": [
+        "kenya",
+        "ke",
+        "254"
+      ]
+    },
+    {
+      "id": "lesotho",
+      "name": "Lesotho",
+      "code": "LS",
+      "colors": [
+        "#00209F",
+        "#FFFFFF",
+        "#009543",
+        "#000000"
+      ],
+      "aliases": [
+        "lesotho",
+        "ls",
+        "266"
+      ]
+    },
+    {
+      "id": "liberia",
+      "name": "Liberia",
+      "code": "LR",
+      "colors": [
+        "#BF0A30",
+        "#FFFFFF",
+        "#002868"
+      ],
+      "aliases": [
+        "liberia",
+        "lr",
+        "231"
+      ]
+    },
+    {
+      "id": "libya",
+      "name": "Libya",
+      "code": "LY",
+      "colors": [
+        "#E70013",
+        "#000000",
+        "#239E46",
+        "#FFFFFF"
+      ],
+      "aliases": [
+        "libya",
+        "libye",
+        "ly",
+        "218"
+      ]
+    },
+    {
+      "id": "madagascar",
+      "name": "Madagascar",
+      "code": "MG",
+      "colors": [
+        "#FFFFFF",
+        "#FC3D32",
+        "#007E3A"
+      ],
+      "aliases": [
+        "madagascar",
+        "mg",
+        "261",
+        "gasy"
+      ]
+    },
+    {
+      "id": "malawi",
+      "name": "Malawi",
+      "code": "MW",
+      "colors": [
+        "#000000",
+        "#CE1126",
+        "#339E35"
+      ],
+      "aliases": [
+        "malawi",
+        "mw",
+        "265"
+      ]
+    },
+    {
+      "id": "mali",
+      "name": "Mali",
+      "code": "ML",
+      "colors": [
+        "#14B53A",
+        "#FCD116",
+        "#CE1126"
+      ],
+      "aliases": [
+        "mali",
+        "ml",
+        "223"
+      ]
+    },
+    {
+      "id": "mauritania",
+      "name": "Mauritania",
+      "code": "MR",
+      "colors": [
+        "#006233",
+        "#FFD700",
+        "#D01C1F"
+      ],
+      "aliases": [
+        "mauritania",
+        "mauritanie",
+        "mr",
+        "222"
+      ]
+    },
+    {
+      "id": "mauritius",
+      "name": "Mauritius",
+      "code": "MU",
+      "colors": [
+        "#EA2839",
+        "#1A206D",
+        "#FFD500",
+        "#00A551"
+      ],
+      "aliases": [
+        "mauritius",
+        "maurice",
+        "ile maurice",
+        "mu",
+        "230"
+      ]
+    },
+    {
+      "id": "morocco",
+      "name": "Morocco",
+      "code": "MA",
+      "colors": [
+        "#C1272D",
+        "#006233"
+      ],
+      "aliases": [
+        "morocco",
+        "maroc",
+        "ma",
+        "212"
+      ]
+    },
+    {
+      "id": "mozambique",
+      "name": "Mozambique",
+      "code": "MZ",
+      "colors": [
+        "#009739",
+        "#000000",
+        "#FCE100",
+        "#D21034"
+      ],
+      "aliases": [
+        "mozambique",
+        "mz",
+        "258"
+      ]
+    },
+    {
+      "id": "namibia",
+      "name": "Namibia",
+      "code": "NA",
+      "colors": [
+        "#003580",
+        "#009543",
+        "#D21034",
+        "#FFFFFF",
+        "#FFCE00"
+      ],
+      "aliases": [
+        "namibia",
+        "namibie",
+        "na",
+        "264"
+      ]
+    },
+    {
+      "id": "niger",
+      "name": "Niger",
+      "code": "NE",
+      "colors": [
+        "#E05206",
+        "#FFFFFF",
+        "#0DB02B"
+      ],
+      "aliases": [
+        "niger",
+        "ne",
+        "227"
+      ]
+    },
+    {
+      "id": "rwanda",
+      "name": "Rwanda",
+      "code": "RW",
+      "colors": [
+        "#00A1DE",
+        "#FAD201",
+        "#20603D"
+      ],
+      "aliases": [
+        "rwanda",
+        "rw",
+        "250"
+      ]
+    },
+    {
+      "id": "saotome",
+      "name": "Sao Tome and Principe",
+      "code": "ST",
+      "colors": [
+        "#12AD2B",
+        "#FFCE00",
+        "#D21034",
+        "#000000"
+      ],
+      "aliases": [
+        "sao tome and principe",
+        "sao tome",
+        "sao tomé",
+        "st",
+        "239"
+      ],
+      "shortName": "Sao Tome",
+      "trackName": "SAO TOME & PRINCIPE"
+    },
+    {
+      "id": "senegal",
+      "name": "Senegal",
+      "code": "SN",
+      "colors": [
+        "#00853F",
+        "#FDEF42",
+        "#E31B23"
+      ],
+      "aliases": [
+        "senegal",
+        "sn",
+        "221"
+      ]
+    },
+    {
+      "id": "seychelles",
+      "name": "Seychelles",
+      "code": "SC",
+      "colors": [
+        "#003F87",
+        "#FCD856",
+        "#D62828",
+        "#FFFFFF",
+        "#007A3D"
+      ],
+      "aliases": [
+        "seychelles",
+        "sc",
+        "248"
+      ]
+    },
+    {
+      "id": "sierraleone",
+      "name": "Sierra Leone",
+      "code": "SL",
+      "colors": [
+        "#1EB53A",
+        "#FFFFFF",
+        "#0072C6"
+      ],
+      "aliases": [
+        "sierra leone",
+        "sierraleone",
+        "sl",
+        "232"
+      ]
+    },
+    {
+      "id": "somalia",
+      "name": "Somalia",
+      "code": "SO",
+      "colors": [
+        "#4189DD",
+        "#FFFFFF"
+      ],
+      "aliases": [
+        "somalia",
+        "somalie",
+        "so",
+        "252"
+      ]
+    },
+    {
+      "id": "southafrica",
+      "name": "South Africa",
+      "code": "ZA",
+      "colors": [
+        "#007A4D",
+        "#FFB612",
+        "#DE3831",
+        "#002395"
+      ],
+      "aliases": [
+        "south africa",
+        "southafrica",
+        "afrique du sud",
+        "za",
+        "rsa",
+        "mzansi",
+        "27"
+      ]
+    },
+    {
+      "id": "southsudan",
+      "name": "South Sudan",
+      "code": "SS",
+      "colors": [
+        "#000000",
+        "#DA121A",
+        "#078930",
+        "#FFFFFF",
+        "#0F47AF",
+        "#FCDD09"
+      ],
+      "aliases": [
+        "south sudan",
+        "southsudan",
+        "soudan du sud",
+        "ss",
+        "211"
+      ]
+    },
+    {
+      "id": "sudan",
+      "name": "Sudan",
+      "code": "SD",
+      "colors": [
+        "#D21034",
+        "#FFFFFF",
+        "#000000",
+        "#007229"
+      ],
+      "aliases": [
+        "sudan",
+        "soudan",
+        "sd",
+        "249"
+      ]
+    },
+    {
+      "id": "tanzania",
+      "name": "Tanzania",
+      "code": "TZ",
+      "colors": [
+        "#1EB53A",
+        "#00A3DD",
+        "#FCD116",
+        "#000000"
+      ],
+      "aliases": [
+        "tanzania",
+        "tanzanie",
+        "tz",
+        "255"
+      ]
+    },
+    {
+      "id": "tunisia",
+      "name": "Tunisia",
+      "code": "TN",
+      "colors": [
+        "#E70013",
+        "#FFFFFF"
+      ],
+      "aliases": [
+        "tunisia",
+        "tunisie",
+        "tn",
+        "216"
+      ]
+    },
+    {
+      "id": "uganda",
+      "name": "Uganda",
+      "code": "UG",
+      "colors": [
+        "#000000",
+        "#FCDC04",
+        "#D90000"
+      ],
+      "aliases": [
+        "uganda",
+        "ouganda",
+        "ug",
+        "256"
+      ]
+    },
+    {
+      "id": "zambia",
+      "name": "Zambia",
+      "code": "ZM",
+      "colors": [
+        "#198A00",
+        "#EF7D00",
+        "#DE2010",
+        "#000000"
+      ],
+      "aliases": [
+        "zambia",
+        "zambie",
+        "zm",
+        "260"
+      ]
+    },
+    {
+      "id": "zimbabwe",
+      "name": "Zimbabwe",
+      "code": "ZW",
+      "colors": [
+        "#319208",
+        "#FFD200",
+        "#DE2010",
+        "#000000",
+        "#FFFFFF"
+      ],
+      "aliases": [
+        "zimbabwe",
+        "zw",
+        "263"
+      ]
+    }
+  ],
+  "tuning": {
+    "baseSpeed": 22,
+    "boostPerCoin": 9,
+    "boostDurationMs": 2600,
+    "chatNudge": 45,
+    "chatCooldownMs": 8000,
+    "heatCelebrationMs": 3000,
+    "demoMode": true,
+    "tiers": [
+      {
+        "name": "",
+        "minCoins": 1,
+        "powerMul": 1.0,
+        "durationMul": 1.0
+      },
+      {
+        "name": "SUPER",
+        "minCoins": 5,
+        "powerMul": 1.3,
+        "durationMul": 1.2
+      },
+      {
+        "name": "MEGA",
+        "minCoins": 30,
+        "powerMul": 1.7,
+        "durationMul": 1.45
+      },
+      {
+        "name": "HYPER",
+        "minCoins": 100,
+        "powerMul": 2.2,
+        "durationMul": 1.8
+      }
+    ]
+  }
+}

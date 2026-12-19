@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Africa Cup Live - African Country Car Race</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #050608; overflow: hidden; }
+  #stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; background: #0b0d10; }
+  #badge { position: fixed; left: 8px; bottom: 6px; font: 12px system-ui, sans-serif; color: rgba(255,255,255,.45); pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="1080" height="1920"></canvas></div>
+<div id="badge"></div>
+<script>
+(() => {
+'use strict';
+const W = 1080, H = 1920;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(location.search);
+const TIKFINITY = params.get('tikfinity') === '1';
+const HIDE_BADGE = params.get('clean') === '1';
+
+// ---------- layout ----------
+const TOP_H = 236;            // scoreboard area
+const BOTTOM_PAD = 16;
+const LANE_TOP = TOP_H + 14;
+const LANE_H = (H - LANE_TOP - BOTTOM_PAD) / 12;
+const TRACK_LEFT = 0;
+const FINISH_X = 1000;        // left edge of checkered strip
+const FINISH_W = 46;
+const CAR_W = 150, CAR_H = 78;
+const START_X = 300;          // car center at start (clear of the left gift legend)
+
+let CFG = null, COUNTRIES = [], TUNE = {};
+let scores = {};
+let status = { demoMode: true, tiktok: { status: 'disconnected' } };
+
+// lanes declared in GAME STATE
+let popups = [];
+let confetti = [];
+let phase = 'race'; // race | celebrate
+let phaseT = 0;
+let winner = null;
+let heat = 1;
+let flash = 0;
+let roadScroll = 0;
+let lastT = performance.now();
+let time = 0;
+
+function fit() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = Math.floor(W * s) + 'px';
+  canvas.style.height = Math.floor(H * s) + 'px';
+}
+window.addEventListener('resize', fit); fit();
+
+// ================= FLAGS (vector, drawn on canvas) =================
+function star(c, cx, cy, r, rot = -Math.PI / 2, color = '#000', points = 5) {
+  c.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const rr = i % 2 ? r * 0.382 : r;
+    const a = rot + i * Math.PI / points;
+    const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    i ? c.lineTo(x, y) : c.moveTo(x, y);
+  }
+  c.closePath(); c.fillStyle = color; c.fill();
+}
+// parameterized flag templates (stripes given as fractions of height/width)
+function hBands(c, x, y, w, h, bands) { let yy = y; for (const [col, f] of bands) { c.fillStyle = col; c.fillRect(x, yy, w, h * f + 0.6); yy += h * f; } }
+function vBands(c, x, y, w, h, bands) { let xx = x; for (const [col, f] of bands) { c.fillStyle = col; c.fillRect(xx, y, w * f + 0.6, h); xx += w * f; } }
+function poly(c, pts, col) { c.beginPath(); pts.forEach(([px, py], i) => i ? c.lineTo(px, py) : c.moveTo(px, py)); c.closePath(); c.fillStyle = col; c.fill(); }
+function disc(c, cx, cy, r, col) { c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = col; c.fill(); }
+function crescent(c, cx, cy, r, dx, col) { // crescent opening to the right
+  c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2, false); c.arc(cx + dx, cy, r * 0.8, 0, Math.PI * 2, true); c.fillStyle = col; c.fill('evenodd');
+}
+function hoistTriangle(c, x, y, w, h, reach, col) { poly(c, [[x, y], [x + w * reach, y + h / 2], [x, y + h]], col); }
+const T3 = 1 / 3;
+const drawFlag = (() => {
+  const cache = new Map();
+  return function (c, code, x, y, w, h) {
+    const key = code + '|' + Math.round(w) + 'x' + Math.round(h);
+    let cv = cache.get(key);
+    if (!cv) { cv = document.createElement('canvas'); cv.width = Math.ceil(w) + 2; cv.height = Math.ceil(h) + 2; paintFlag(cv.getContext('2d'), code, 1, 1, w, h); cache.set(key, cv); }
+    c.drawImage(cv, x - 1, y - 1);
+  };
+})();
+function paintFlag(c, code, x, y, w, h) {
+  c.save();
+  c.beginPath(); c.roundRect(x, y, w, h, Math.min(6, h * 0.12)); c.clip();
+  const cx = x + w / 2, cy = y + h / 2;
+  const h3 = (a, b, d) => hBands(c, x, y, w, h, [[a, T3], [b, T3], [d, T3]]);
+  const v3 = (a, b, d) => vBands(c, x, y, w, h, [[a, T3], [b, T3], [d, T3]]);
+  switch (code) {
+    // ---- default 12 ----
+    case 'CM': v3('#007A5E', '#CE1126', '#FCD116'); star(c, cx, cy, h * 0.27, -Math.PI / 2, '#FCD116'); break;
+    case 'NG': v3('#008751', '#FFFFFF', '#008751'); break;
+    case 'TD': v3('#002664', '#FECB00', '#C60C30'); break;
+    case 'CF':
+      hBands(c, x, y, w, h, [['#003082', .25], ['#FFFFFF', .25], ['#289728', .25], ['#FFCE00', .25]]);
+      c.fillStyle = '#D21034'; c.fillRect(cx - w * 0.085, y, w * 0.17, h);
+      star(c, x + w * 0.2, y + h * 0.125, h * 0.11, -Math.PI / 2, '#FFCE00'); break;
+    case 'CG':
+      poly(c, [[x, y], [x + w, y], [x, y + h]], '#009543');
+      poly(c, [[x + w, y], [x + w, y + h], [x, y + h]], '#DC241F');
+      c.save(); c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + w, y); c.lineWidth = h * 0.42; c.strokeStyle = '#FBDE4A'; c.stroke(); c.restore(); break;
+    case 'GA': h3('#009E60', '#FCD116', '#3A75C4'); break;
+    case 'GQ': h3('#3E9A00', '#FFFFFF', '#E32118'); hoistTriangle(c, x, y, w, h, 0.26, '#0073CE');
+      c.fillStyle = '#9C7A3C'; c.fillRect(cx - w * 0.05, cy - h * 0.12, w * 0.1, h * 0.24); disc(c, cx, cy - h * 0.15, h * 0.07, '#2E8B2E'); break;
+    case 'CD': c.fillStyle = '#007FFF'; c.fillRect(x, y, w, h);
+      c.save(); c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + w, y); c.lineWidth = h * 0.36; c.strokeStyle = '#F7D618'; c.stroke();
+      c.lineWidth = h * 0.24; c.strokeStyle = '#CE1021'; c.stroke(); c.restore();
+      star(c, x + w * 0.17, y + h * 0.27, h * 0.2, -Math.PI / 2, '#F7D618'); break;
+    case 'BJ': c.fillStyle = '#008751'; c.fillRect(x, y, w * 0.4, h); c.fillStyle = '#FCD116'; c.fillRect(x + w * 0.4, y, w * 0.6, h / 2); c.fillStyle = '#E8112D'; c.fillRect(x + w * 0.4, y + h / 2, w * 0.6, h / 2); break;
+    case 'TG':
+      for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#FFCE00' : '#006A4E'; c.fillRect(x, y + h * i / 5, w, h / 5 + 0.5); }
+      c.fillStyle = '#D21034'; c.fillRect(x, y, w * 0.4, h * 0.6);
+      star(c, x + w * 0.2, y + h * 0.3, h * 0.2, -Math.PI / 2, '#FFFFFF'); break;
+    case 'GH': h3('#CE1126', '#FCD116', '#006B3F'); star(c, cx, cy, h * 0.27, -Math.PI / 2, '#000'); break;
+    case 'CI': v3('#F77F00', '#FFFFFF', '#009E60'); break;
+    // ---- the other 42 ----
+    case 'DZ': c.fillStyle = '#006233'; c.fillRect(x, y, w / 2, h); c.fillStyle = '#FFF'; c.fillRect(x + w / 2, y, w / 2, h);
+      crescent(c, cx - h * 0.03, cy, h * 0.31, h * 0.11, '#D21034'); star(c, cx + h * 0.13, cy, h * 0.15, 0, '#D21034'); break;
+    case 'AO': c.fillStyle = '#CC092F'; c.fillRect(x, y, w, h / 2); c.fillStyle = '#000000'; c.fillRect(x, y + h / 2, w, h / 2);
+      c.strokeStyle = '#FFCB00'; c.lineWidth = Math.max(1.5, h * 0.07); c.beginPath(); c.arc(cx + w * 0.02, cy - h * 0.04, h * 0.2, Math.PI * 0.15, Math.PI * 1.25); c.stroke();
+      star(c, cx, cy + h * 0.02, h * 0.13, -Math.PI / 2, '#FFCB00'); break;
+    case 'BW': hBands(c, x, y, w, h, [['#75AADB', .375], ['#FFFFFF', .083], ['#000000', .084], ['#FFFFFF', .083], ['#75AADB', .375]]); break;
+    case 'BF': c.fillStyle = '#EF2B2D'; c.fillRect(x, y, w, h / 2); c.fillStyle = '#009E49'; c.fillRect(x, y + h / 2, w, h / 2); star(c, cx, cy, h * 0.24, -Math.PI / 2, '#FCD116'); break;
+    case 'BI': c.fillStyle = '#CE1126'; c.fillRect(x, y, w, h);
+      poly(c, [[x, cy], [cx, y], [x + w, cy], [cx, y + h]], '#1EB53A');
+      c.strokeStyle = '#FFFFFF'; c.lineWidth = h * 0.13; c.beginPath(); c.moveTo(x, y); c.lineTo(x + w, y + h); c.moveTo(x + w, y); c.lineTo(x, y + h); c.stroke();
+      disc(c, cx, cy, h * 0.27, '#FFFFFF');
+      star(c, cx, cy - h * 0.1, h * 0.08, -Math.PI / 2, '#CE1126'); star(c, cx - w * 0.07, cy + h * 0.07, h * 0.08, -Math.PI / 2, '#CE1126'); star(c, cx + w * 0.07, cy + h * 0.07, h * 0.08, -Math.PI / 2, '#CE1126'); break;
+    case 'CV': hBands(c, x, y, w, h, [['#003893', .5], ['#FFFFFF', .125], ['#CF2027', .125], ['#FFFFFF', .125], ['#003893', .125]]);
+      for (let i = 0; i < 10; i++) { const a = Math.PI * 0.35 + (i / 9) * Math.PI * 1.3; star(c, x + w * 0.375 + Math.cos(a) * h * 0.27, y + h * 0.625 + Math.sin(a) * h * 0.27, h * 0.05, -Math.PI / 2, '#F7D116'); } break;
+    case 'KM': hBands(c, x, y, w, h, [['#FFC61E', .25], ['#FFFFFF', .25], ['#CE1126', .25], ['#3A75C4', .25]]);
+      hoistTriangle(c, x, y, w, h, 0.5, '#3D8E33');
+      c.beginPath(); c.arc(x + w * 0.2, cy, h * 0.27, 0, Math.PI * 2, false); c.arc(x + w * 0.27, cy, h * 0.22, 0, Math.PI * 2, true); c.fillStyle = '#FFF'; c.fill('evenodd');
+      for (let i = 0; i < 4; i++) star(c, x + w * 0.21, y + h * (0.3 + i * 0.135), h * 0.045, -Math.PI / 2, '#FFF'); break;
+    case 'DJ': c.fillStyle = '#6AB2E7'; c.fillRect(x, y, w, h / 2); c.fillStyle = '#12AD2B'; c.fillRect(x, y + h / 2, w, h / 2);
+      hoistTriangle(c, x, y, w, h, 0.5, '#FFFFFF'); star(c, x + w * 0.17, cy, h * 0.17, -Math.PI / 2, '#D7141A'); break;
+    case 'EG': h3('#CE1126', '#FFFFFF', '#000000');
+      c.fillStyle = '#C09300'; c.beginPath(); c.moveTo(cx, cy - h * 0.12); c.lineTo(cx + w * 0.06, cy + h * 0.02); c.lineTo(cx + w * 0.03, cy + h * 0.1); c.lineTo(cx - w * 0.03, cy + h * 0.1); c.lineTo(cx - w * 0.06, cy + h * 0.02); c.closePath(); c.fill();
+      c.fillRect(cx - w * 0.012, cy - h * 0.13, w * 0.024, h * 0.05); break;
+    case 'ER': poly(c, [[x, y], [x + w, y], [x + w, cy], [x, y]], '#12AD2B'); poly(c, [[x, y + h], [x + w, y + h], [x + w, cy], [x, y + h]], '#4189DD');
+      hoistTriangle(c, x, y, w, h, 1.0, '#EA0437');
+      c.strokeStyle = '#FFC726'; c.lineWidth = Math.max(1, h * 0.05); c.beginPath(); c.arc(x + w * 0.3, cy, h * 0.2, 0, Math.PI * 2); c.stroke(); break;
+    case 'SZ': hBands(c, x, y, w, h, [['#3E5EB9', .2], ['#FFD900', .067], ['#B10C0C', .466], ['#FFD900', .067], ['#3E5EB9', .2]]);
+      c.fillStyle = '#FFFFFF'; c.beginPath(); c.ellipse(cx, cy, w * 0.2, h * 0.17, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#000'; c.fillRect(cx - w * 0.2, cy - h * 0.02, w * 0.4, h * 0.04); break;
+    case 'ET': h3('#078930', '#FCDD09', '#DA121A'); disc(c, cx, cy, h * 0.3, '#0F47AF'); star(c, cx, cy, h * 0.25, -Math.PI / 2, '#FCDD09'); break;
+    case 'GM': hBands(c, x, y, w, h, [['#CE1126', .3], ['#FFFFFF', .067], ['#0C1C8C', .266], ['#FFFFFF', .067], ['#3A7728', .3]]); break;
+    case 'GN': v3('#CE1126', '#FCD116', '#009460'); break;
+    case 'GW': c.fillStyle = '#CE1126'; c.fillRect(x, y, w / 3, h); c.fillStyle = '#FCD116'; c.fillRect(x + w / 3, y, w * 2 / 3, h / 2); c.fillStyle = '#009E49'; c.fillRect(x + w / 3, y + h / 2, w * 2 / 3, h / 2);
+      star(c, x + w / 6, cy, h * 0.22, -Math.PI / 2, '#000000'); break;
+    case 'KE': hBands(c, x, y, w, h, [['#000000', .3], ['#FFFFFF', .05], ['#BB0000', .3], ['#FFFFFF', .05], ['#006600', .3]]);
+      c.fillStyle = '#FFF'; c.beginPath(); c.ellipse(cx, cy, w * 0.07, h * 0.34, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#BB0000'; c.beginPath(); c.ellipse(cx, cy, w * 0.045, h * 0.27, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#000'; c.fillRect(cx - w * 0.045, cy - h * 0.08, w * 0.09, h * 0.16);
+      c.strokeStyle = '#FFF'; c.lineWidth = Math.max(1, h * 0.04); c.beginPath(); c.moveTo(cx - w * 0.1, cy - h * 0.36); c.lineTo(cx + w * 0.1, cy + h * 0.36); c.moveTo(cx + w * 0.1, cy - h * 0.36); c.lineTo(cx - w * 0.1, cy + h * 0.36); c.stroke(); break;
+    case 'LS': h3('#00209F', '#FFFFFF', '#009543');
+      c.fillStyle = '#000'; c.beginPath(); c.moveTo(cx - w * 0.1, cy + h * 0.1); c.quadraticCurveTo(cx, cy - h * 0.25, cx + w * 0.1, cy + h * 0.1); c.closePath(); c.fill(); c.fillRect(cx - w * 0.14, cy + h * 0.1, w * 0.28, h * 0.05); break;
+    case 'LR': for (let i = 0; i < 11; i++) { c.fillStyle = i % 2 ? '#FFFFFF' : '#BF0A30'; c.fillRect(x, y + h * i / 11, w, h / 11 + 0.5); }
+      c.fillStyle = '#002868'; c.fillRect(x, y, w * 0.36, h * 6 / 11); star(c, x + w * 0.18, y + h * 3 / 11, h * 0.17, -Math.PI / 2, '#FFFFFF'); break;
+    case 'LY': hBands(c, x, y, w, h, [['#E70013', .25], ['#000000', .5], ['#239E46', .25]]);
+      crescent(c, cx - h * 0.03, cy, h * 0.2, h * 0.07, '#FFFFFF'); star(c, cx + h * 0.15, cy, h * 0.1, 0, '#FFFFFF'); break;
+    case 'MG': c.fillStyle = '#FFFFFF'; c.fillRect(x, y, w / 3, h); c.fillStyle = '#FC3D32'; c.fillRect(x + w / 3, y, w * 2 / 3, h / 2); c.fillStyle = '#007E3A'; c.fillRect(x + w / 3, y + h / 2, w * 2 / 3, h / 2); break;
+    case 'MW': h3('#000000', '#CE1126', '#339E35');
+      c.fillStyle = '#CE1126'; c.beginPath(); c.arc(cx, y + h * 0.33, h * 0.2, Math.PI, 0); c.closePath(); c.fill();
+      c.strokeStyle = '#CE1126'; c.lineWidth = Math.max(1, h * 0.035);
+      for (let i = 0; i < 9; i++) { const a = Math.PI + (i + 0.5) * Math.PI / 9; c.beginPath(); c.moveTo(cx + Math.cos(a) * h * 0.23, y + h * 0.33 + Math.sin(a) * h * 0.23); c.lineTo(cx + Math.cos(a) * h * 0.3, y + h * 0.33 + Math.sin(a) * h * 0.3); c.stroke(); } break;
+    case 'ML': v3('#14B53A', '#FCD116', '#CE1126'); break;
+    case 'MR': c.fillStyle = '#006233'; c.fillRect(x, y, w, h); c.fillStyle = '#D01C1F'; c.fillRect(x, y, w, h * 0.17); c.fillRect(x, y + h * 0.83, w, h * 0.17);
+      c.beginPath(); c.arc(cx, cy + h * 0.05, h * 0.25, Math.PI * 1.1, Math.PI * 1.9, true); c.arc(cx, cy + h * 0.14, h * 0.24, Math.PI * 1.85, Math.PI * 1.15, false); c.closePath(); c.fillStyle = '#FFD700'; c.fill();
+      star(c, cx, cy - h * 0.12, h * 0.11, -Math.PI / 2, '#FFD700'); break;
+    case 'MU': hBands(c, x, y, w, h, [['#EA2839', .25], ['#1A206D', .25], ['#FFD500', .25], ['#00A551', .25]]); break;
+    case 'MA': c.fillStyle = '#C1272D'; c.fillRect(x, y, w, h); {
+      const r = h * 0.3; c.beginPath();
+      for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * 4 * Math.PI / 5; const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r; i ? c.lineTo(px, py) : c.moveTo(px, py); }
+      c.closePath(); c.strokeStyle = '#006233'; c.lineWidth = Math.max(1.5, h * 0.07); c.lineJoin = 'miter'; c.stroke(); } break;
+    case 'MZ': hBands(c, x, y, w, h, [['#009739', .29], ['#FFFFFF', .045], ['#000000', .29], ['#FFFFFF', .045], ['#FCE100', .33]]);
+      hoistTriangle(c, x, y, w, h, 0.45, '#D21034'); star(c, x + w * 0.14, cy, h * 0.15, -Math.PI / 2, '#FCE100'); break;
+    case 'NA': poly(c, [[x, y], [x + w, y], [x, y + h]], '#003580'); poly(c, [[x + w, y], [x + w, y + h], [x, y + h]], '#009543');
+      c.save(); c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + w, y); c.lineWidth = h * 0.42; c.strokeStyle = '#FFFFFF'; c.stroke(); c.lineWidth = h * 0.28; c.strokeStyle = '#D21034'; c.stroke(); c.restore();
+      disc(c, x + w * 0.22, y + h * 0.25, h * 0.12, '#FFCE00'); break;
+    case 'NE': h3('#E05206', '#FFFFFF', '#0DB02B'); disc(c, cx, cy, h * 0.16, '#E05206'); break;
+    case 'RW': hBands(c, x, y, w, h, [['#00A1DE', .5], ['#FAD201', .25], ['#20603D', .25]]);
+      disc(c, x + w * 0.76, y + h * 0.25, h * 0.1, '#E5BE01');
+      c.strokeStyle = '#E5BE01'; c.lineWidth = Math.max(1, h * 0.025);
+      for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; c.beginPath(); c.moveTo(x + w * 0.76 + Math.cos(a) * h * 0.12, y + h * 0.25 + Math.sin(a) * h * 0.12); c.lineTo(x + w * 0.76 + Math.cos(a) * h * 0.18, y + h * 0.25 + Math.sin(a) * h * 0.18); c.stroke(); } break;
+    case 'ST': hBands(c, x, y, w, h, [['#12AD2B', .28], ['#FFCE00', .44], ['#12AD2B', .28]]); hoistTriangle(c, x, y, w, h, 0.3, '#D21034');
+      star(c, x + w * 0.52, cy, h * 0.15, -Math.PI / 2, '#000'); star(c, x + w * 0.76, cy, h * 0.15, -Math.PI / 2, '#000'); break;
+    case 'SN': v3('#00853F', '#FDEF42', '#E31B23'); star(c, cx, cy, h * 0.27, -Math.PI / 2, '#00853F'); break;
+    case 'SC': poly(c, [[x, y + h], [x, y], [x + w * 0.33, y]], '#003F87'); poly(c, [[x, y + h], [x + w * 0.33, y], [x + w * 0.67, y]], '#FCD856');
+      poly(c, [[x, y + h], [x + w * 0.67, y], [x + w, y], [x + w, y + h * 0.33]], '#D62828'); poly(c, [[x, y + h], [x + w, y + h * 0.33], [x + w, y + h * 0.67]], '#FFFFFF'); poly(c, [[x, y + h], [x + w, y + h * 0.67], [x + w, y + h]], '#007A3D'); break;
+    case 'SL': h3('#1EB53A', '#FFFFFF', '#0072C6'); break;
+    case 'SO': c.fillStyle = '#4189DD'; c.fillRect(x, y, w, h); star(c, cx, cy, h * 0.3, -Math.PI / 2, '#FFFFFF'); break;
+    case 'ZA': {
+      c.fillStyle = '#DE3831'; c.fillRect(x, y, w, h / 2); c.fillStyle = '#002395'; c.fillRect(x, y + h / 2, w, h / 2);
+      poly(c, [[x, y], [x + w * 0.42, cy], [x, y + h], [x + w, y + h], [x + w, y + h * 0.66], [x + w * 0.62, y + h * 0.66], [x + w * 0.62, y + h * 0.34], [x + w, y + h * 0.34], [x + w, y]], '#FFFFFF');
+      poly(c, [[x, y + h * 0.12], [x + w * 0.3, cy], [x, y + h * 0.88]], '#FFB612');
+      poly(c, [[x, y + h * 0.22], [x + w * 0.22, cy], [x, y + h * 0.78]], '#000000');
+      poly(c, [[x, y + h * 0.3], [x + w * 0.16, cy], [x + w * 0.36, y + h * 0.42], [x + w, y + h * 0.42], [x + w, y + h * 0.58], [x + w * 0.36, y + h * 0.58], [x + w * 0.16, cy]], '#007A4D');
+      break; }
+    case 'SS': hBands(c, x, y, w, h, [['#000000', .28], ['#FFFFFF', .055], ['#DA121A', .33], ['#FFFFFF', .055], ['#078930', .28]]);
+      hoistTriangle(c, x, y, w, h, 0.42, '#0F47AF'); star(c, x + w * 0.13, cy, h * 0.17, -Math.PI / 2, '#FCDD09'); break;
+    case 'SD': h3('#D21034', '#FFFFFF', '#000000'); hoistTriangle(c, x, y, w, h, 0.34, '#007229'); break;
+    case 'TZ': poly(c, [[x, y], [x + w, y], [x, y + h]], '#1EB53A'); poly(c, [[x + w, y], [x + w, y + h], [x, y + h]], '#00A3DD');
+      c.save(); c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + w, y); c.lineWidth = h * 0.5; c.strokeStyle = '#FCD116'; c.stroke(); c.lineWidth = h * 0.32; c.strokeStyle = '#000000'; c.stroke(); c.restore(); break;
+    case 'TN': c.fillStyle = '#E70013'; c.fillRect(x, y, w, h); disc(c, cx, cy, h * 0.32, '#FFFFFF');
+      crescent(c, cx - h * 0.02, cy, h * 0.22, h * 0.08, '#E70013'); star(c, cx + h * 0.1, cy, h * 0.11, 0, '#E70013'); break;
+    case 'UG': for (let i = 0; i < 6; i++) { c.fillStyle = ['#000000', '#FCDC04', '#D90000'][i % 3]; c.fillRect(x, y + h * i / 6, w, h / 6 + 0.5); }
+      disc(c, cx, cy, h * 0.2, '#FFFFFF'); c.fillStyle = '#555'; c.beginPath(); c.ellipse(cx, cy + h * 0.02, w * 0.04, h * 0.1, 0, 0, Math.PI * 2); c.fill(); break;
+    case 'ZM': c.fillStyle = '#198A00'; c.fillRect(x, y, w, h);
+      c.fillStyle = '#EF7D00'; c.fillRect(x + w * 0.7, y + h * 0.5, w * 0.1, h * 0.5); c.fillStyle = '#DE2010'; c.fillRect(x + w * 0.8, y + h * 0.5, w * 0.1, h * 0.5); c.fillStyle = '#000000'; c.fillRect(x + w * 0.9, y + h * 0.5, w * 0.1, h * 0.5);
+      c.fillStyle = '#EF7D00'; c.beginPath(); c.ellipse(x + w * 0.8, y + h * 0.3, w * 0.1, h * 0.06, 0, 0, Math.PI * 2); c.fill(); break;
+    case 'ZW': for (let i = 0; i < 7; i++) { c.fillStyle = ['#319208', '#FFD200', '#DE2010', '#000000', '#DE2010', '#FFD200', '#319208'][i]; c.fillRect(x, y + h * i / 7, w, h / 7 + 0.5); }
+      poly(c, [[x, y], [x + w * 0.4, cy], [x, y + h]], '#000000'); poly(c, [[x + w * 0.012, y + h * 0.05], [x + w * 0.37, cy], [x + w * 0.012, y + h * 0.95]], '#FFFFFF');
+      star(c, x + w * 0.13, cy, h * 0.2, -Math.PI / 2, '#DE2010'); c.fillStyle = '#F5C518'; c.beginPath(); c.ellipse(x + w * 0.13, cy + h * 0.02, w * 0.03, h * 0.1, 0, 0, Math.PI * 2); c.fill(); break;
+    default: c.fillStyle = '#888'; c.fillRect(x, y, w, h);
+  }
+  c.restore();
+  c.save(); c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2; c.beginPath(); c.roundRect(x, y, w, h, Math.min(6, h * 0.12)); c.stroke(); c.restore();
+}
+
+// ================= CARS =================
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16); let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  r = Math.max(0, Math.min(255, r + amt)); g = Math.max(0, Math.min(255, g + amt)); b = Math.max(0, Math.min(255, b + amt));
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+function drawCar(c, lane, x, y, t) {
+  const cols = lane.colors;
+  const boost = lane.boostLevel; // 0..1
+  c.save();
+  c.translate(x, y);
+  const glow = lane.colors.find((k) => k !== '#FFFFFF' && k !== '#000000') || '#00e5ff';
+
+  // neon turbo glow aura, tiered: SUPER gold, MEGA magenta/orange, HYPER cyan halo
+  if (boost > 0.02) {
+    const ts = TIER_STYLE[lane.tier] || TIER_STYLE[0];
+    const glowCol = ts.glow || glow;
+    c.save();
+    c.globalAlpha = Math.min(1, (0.35 + 0.45 * boost) * (lane.tier >= 2 ? 1.15 : 1));
+    c.shadowColor = glowCol; c.shadowBlur = (30 + 40 * boost) * ts.aura;
+    c.fillStyle = glowCol;
+    const pad = 6 + lane.tier * 5;
+    c.beginPath(); c.roundRect(-CAR_W / 2 - pad, -CAR_H / 2 - pad + 2, CAR_W + pad * 2, CAR_H + pad * 2 - 4, 26 + pad); c.fill();
+    c.restore();
+    if (lane.tier >= 3) { // HYPER bright halo rings
+      c.save(); c.globalAlpha = 0.55 + 0.35 * Math.sin(t * 14);
+      c.strokeStyle = '#ffffff'; c.lineWidth = 4; c.shadowColor = '#7df9ff'; c.shadowBlur = 30;
+      c.beginPath(); c.ellipse(0, 0, CAR_W / 2 + 26, CAR_H / 2 + 22, 0, 0, Math.PI * 2); c.stroke();
+      c.strokeStyle = '#ff4fd8'; c.lineWidth = 3;
+      c.beginPath(); c.ellipse(0, 0, CAR_W / 2 + 38, CAR_H / 2 + 32, 0, 0, Math.PI * 2); c.stroke();
+      c.restore();
+    } else if (lane.tier === 2) {
+      c.save(); c.globalAlpha = 0.7; c.strokeStyle = '#ff9a2e'; c.lineWidth = 3; c.shadowColor = '#ff3fa4'; c.shadowBlur = 18;
+      c.beginPath(); c.ellipse(0, 0, CAR_W / 2 + 20, CAR_H / 2 + 16, 0, 0, Math.PI * 2); c.stroke(); c.restore();
+    }
+    // exhaust flames (longer for higher tiers)
+    const fl = (30 + 70 * boost + Math.sin(t * 40 + lane.i) * 10) * ts.flame;
+    const grad = c.createLinearGradient(-CAR_W / 2, 0, -CAR_W / 2 - fl, 0);
+    if (lane.tier >= 3) { grad.addColorStop(0, 'rgba(255,255,255,0.98)'); grad.addColorStop(0.3, 'rgba(125,249,255,0.9)'); grad.addColorStop(0.7, 'rgba(120,80,255,0.6)'); grad.addColorStop(1, 'rgba(255,60,220,0)'); }
+    else if (lane.tier === 2) { grad.addColorStop(0, 'rgba(255,240,200,0.98)'); grad.addColorStop(0.35, 'rgba(255,120,40,0.9)'); grad.addColorStop(1, 'rgba(255,40,160,0)'); }
+    else if (lane.tier === 1) { grad.addColorStop(0, 'rgba(255,255,230,0.98)'); grad.addColorStop(0.35, 'rgba(255,200,40,0.9)'); grad.addColorStop(1, 'rgba(255,140,0,0)'); }
+    else { grad.addColorStop(0, 'rgba(255,255,220,0.95)'); grad.addColorStop(0.35, 'rgba(255,170,30,0.85)'); grad.addColorStop(1, 'rgba(255,60,0,0)'); }
+    c.fillStyle = grad;
+    const pipes = lane.tier >= 2 ? [-22, 0, 22] : [-16, 16];
+    for (const oy of pipes) {
+      const hh = oy === 0 ? 7 : 8;
+      c.beginPath(); c.moveTo(-CAR_W / 2 + 4, oy - hh); c.quadraticCurveTo(-CAR_W / 2 - fl * 0.5, oy - hh - 2 - Math.sin(t * 30) * 3, -CAR_W / 2 - fl, oy);
+      c.quadraticCurveTo(-CAR_W / 2 - fl * 0.5, oy + hh + 2, -CAR_W / 2 + 4, oy + hh); c.closePath(); c.fill();
+    }
+  }
+
+  // shadow
+  c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(-4, 8, CAR_W * 0.5, CAR_H * 0.5, 0, 0, Math.PI * 2); c.fill();
+
+  // wheels
+  c.fillStyle = '#0a0a0a';
+  for (const [wx, wy] of [[34, -CAR_H / 2 - 3], [34, CAR_H / 2 - 7], [-46, -CAR_H / 2 - 3], [-46, CAR_H / 2 - 7]]) { c.beginPath(); c.roundRect(wx - 13, wy, 26, 10, 3); c.fill(); }
+
+  // rear wing (spoiler)
+  c.fillStyle = '#15171b'; c.beginPath(); c.roundRect(-CAR_W / 2 - 2, -CAR_H / 2 + 2, 12, CAR_H - 4, 3); c.fill();
+  c.fillStyle = shade(cols[0], -20); c.fillRect(-CAR_W / 2 + 1, -CAR_H / 2 + 6, 6, CAR_H - 12);
+
+  // body
+  const body = c.createLinearGradient(0, -CAR_H / 2, 0, CAR_H / 2);
+  body.addColorStop(0, shade(cols[0], 35)); body.addColorStop(0.5, cols[0]); body.addColorStop(1, shade(cols[0], -45));
+  c.fillStyle = body;
+  c.beginPath();
+  c.moveTo(-CAR_W / 2 + 8, -CAR_H / 2 + 6);
+  c.lineTo(CAR_W / 2 - 26, -CAR_H / 2 + 3);
+  c.quadraticCurveTo(CAR_W / 2 + 2, -CAR_H / 2 + 10, CAR_W / 2, 0);
+  c.quadraticCurveTo(CAR_W / 2 + 2, CAR_H / 2 - 10, CAR_W / 2 - 26, CAR_H / 2 - 3);
+  c.lineTo(-CAR_W / 2 + 8, CAR_H / 2 - 6);
+  c.quadraticCurveTo(-CAR_W / 2 - 2, 0, -CAR_W / 2 + 8, -CAR_H / 2 + 6);
+  c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 2; c.stroke();
+
+  // livery stripes (flag colors) running along the car
+  c.save(); c.clip();
+  const stripeCols = cols.length >= 3 ? [cols[1], cols[2]] : [cols[1] || '#fff', cols[0]];
+  c.globalAlpha = 0.95;
+  c.fillStyle = stripeCols[0]; c.fillRect(-CAR_W / 2, -9, CAR_W + 4, 8);
+  c.fillStyle = stripeCols[1]; c.fillRect(-CAR_W / 2, 1, CAR_W + 4, 8);
+  if (cols.length >= 4) { c.fillStyle = cols[3]; c.fillRect(-CAR_W / 2, -17, CAR_W + 4, 5); }
+  c.restore();
+
+  // side pods highlight
+  c.fillStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.roundRect(-20, -CAR_H / 2 + 5, 60, 6, 3); c.fill();
+
+  // cockpit + windshield
+  c.fillStyle = '#10141a'; c.beginPath(); c.roundRect(-26, -20, 58, 40, 12); c.fill();
+  const ws = c.createLinearGradient(10, -16, 34, 16);
+  ws.addColorStop(0, '#bfe9ff'); ws.addColorStop(0.5, '#4f8fb8'); ws.addColorStop(1, '#1c3a52');
+  c.fillStyle = ws; c.beginPath(); c.moveTo(12, -17); c.quadraticCurveTo(36, 0, 12, 17); c.lineTo(4, 14); c.quadraticCurveTo(22, 0, 4, -14); c.closePath(); c.fill();
+  // rear window
+  c.fillStyle = '#2b4a63'; c.beginPath(); c.roundRect(-24, -13, 10, 26, 4); c.fill();
+  // driver helmet
+  c.fillStyle = cols[1] === '#FFFFFF' ? '#f2f2f2' : cols[1] || '#fff'; c.beginPath(); c.arc(-6, 0, 8, 0, Math.PI * 2); c.fill();
+
+  // headlights
+  c.fillStyle = boost > 0.05 ? '#fff7b0' : '#e8f6ff';
+  c.shadowColor = '#bfe9ff'; c.shadowBlur = 10;
+  c.beginPath(); c.ellipse(CAR_W / 2 - 14, -20, 8, 4, -0.3, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.ellipse(CAR_W / 2 - 14, 20, 8, 4, 0.3, 0, Math.PI * 2); c.fill();
+  c.shadowBlur = 0;
+  // tail lights
+  c.fillStyle = '#ff2a2a'; c.fillRect(-CAR_W / 2 + 10, -CAR_H / 2 + 8, 4, 10); c.fillRect(-CAR_W / 2 + 10, CAR_H / 2 - 18, 4, 10);
+
+  // small flag on roof
+  drawFlag(c, lane.code, -2, -12, 26, 17);
+  c.restore();
+}
+
+// ================= GAME STATE (all 54 countries; 12 visible lanes) =================
+const lanes = [];    // all countries (race state for every African country)
+let visible = [];    // the 12 countries currently shown, top lane first
+const VISIBLE = 12;
+let bursts = [];     // HYPER burst rings
+let reorderT = 0;
+
+function tierIndex(coins) { return coins >= 100 ? 3 : coins >= 30 ? 2 : coins >= 5 ? 1 : 0; }
+const TIER_STYLE = [
+  { name: '', glow: null, flame: 1.0, aura: 1.0 },
+  { name: 'SUPER', glow: '#ffd23c', flame: 1.6, aura: 1.25 },
+  { name: 'MEGA', glow: '#ff3fa4', flame: 2.3, aura: 1.55 },
+  { name: 'HYPER', glow: '#7df9ff', flame: 3.1, aura: 1.9 },
+];
+
+function setupLanes() {
+  lanes.length = 0;
+  COUNTRIES.forEach((cn, i) => {
+    lanes.push({ ...cn, i, order: i, x: START_X, boosts: [], boostLevel: 0, tier: 0, activity: 0, wobble: Math.random() * 10, base: 1, slot: -1, drawY: 0, alpha: 0 });
+  });
+  resetHeat(false);
+}
+function resetHeat(next) {
+  for (const l of lanes) { l.x = START_X; l.boosts = []; l.boostLevel = 0; l.tier = 0; l.activity = 0; l.base = 0.85 + Math.random() * 0.3; }
+  popups = []; bursts = [];
+  phase = 'race'; winner = null;
+  reorderT = 0;
+  computeVisible(true);
+  if (next) heat++;
+}
+function laneCenterY(i) { return LANE_TOP + LANE_H * i + LANE_H / 2; }
+
+// ranking score: race progress + recent gift/chat activity (activity decays over ~5 s)
+// Default 12 (Cameroon + neighbours) get a head-start priority that fades as the heat progresses,
+// so they are always front-and-center at the start, while leaders and gifted countries rise to the top.
+function laneScore(l) {
+  const progress = l.x - START_X;
+  const track = FINISH_X - CAR_W / 2 - START_X;
+  const priority = l.order < VISIBLE ? 70 * Math.max(0, 1 - progress / (track * 0.6)) : 0;
+  return progress + l.activity + priority;
+}
+function computeVisible(instant) {
+  const sorted = lanes.slice().sort((a, b) => (laneScore(b) - laneScore(a)) || (a.order - b.order));
+  const top = sorted.slice(0, VISIBLE);
+  // keep lanes stable: only reorder when membership changes or the order clearly changes
+  const sameSet = visible.length === VISIBLE && top.every((l) => visible.includes(l));
+  if (!sameSet) visible = top;
+  else {
+    // insertion-style stable ordering with a small margin to avoid flicker
+    const arr = visible.slice();
+    for (let i = 1; i < arr.length; i++) {
+      let j = i;
+      while (j > 0 && laneScore(arr[j]) > laneScore(arr[j - 1]) + 12) { const t = arr[j]; arr[j] = arr[j - 1]; arr[j - 1] = t; j--; }
+    }
+    visible = arr;
+  }
+  for (const l of lanes) l.slot = -1;
+  visible.forEach((l, k) => {
+    l.slot = k;
+    const target = laneCenterY(k);
+    if (instant || l.alpha <= 0.01) { l.drawY = target; }
+  });
+  if (instant) for (const l of lanes) l.alpha = l.slot >= 0 ? 1 : 0;
+}
+
+function applyBoost(m) {
+  const lane = lanes.find((l) => l.id === m.countryId);
+  if (!lane) return;
+  const coins = Math.max(1, Number(m.coins) || 1);
+  const now = performance.now();
+  if (m.source === 'chat') {
+    lane.boosts.push({ power: TUNE.chatNudge || 45, start: now, dur: 1200, chat: true, tier: 0 });
+    lane.activity += 90;
+  } else {
+    const ti = tierIndex(coins);
+    const ts = (TUNE.tiers && TUNE.tiers[ti]) || {};
+    const power = (TUNE.boostPerCoin || 9) * Math.pow(coins, 0.9) * (ts.powerMul || [1, 1.3, 1.7, 2.2][ti]);
+    const dur = (TUNE.boostDurationMs || 2600) * (ts.durationMul || [1, 1.2, 1.45, 1.8][ti]);
+    lane.boosts.push({ power, start: now, dur, tier: ti });
+    lane.activity += 120 + coins * 6;
+    if (ti === 3) bursts.push({ lane, born: now, life: 1100 });
+  }
+  // a country that is gifted or picked in chat jumps straight into the visible top 12
+  computeVisible(false);
+  const mult = m.source === 'chat' ? null : coins;
+  popups.push({ car: lane, mult, coins, tier: m.source === 'chat' ? 0 : tierIndex(coins), giftName: m.giftName || '', sender: m.sender || '', source: m.source, born: now, life: m.source === 'chat' ? 1800 : 2200 + tierIndex(coins) * 350, code: lane.code, name: lane.shortName || lane.name });
+  if (popups.length > 40) popups.shift();
+}
+
+function reportWin(id) {
+  if (ws && ws.readyState === 1 && !TIKFINITY) ws.send(JSON.stringify({ type: 'win', countryId: id }));
+  else { scores[id] = (scores[id] || 0) + 1; }
+}
+
+// ================= DRAWING =================
+function text(str, x, y, font, fill, align = 'center', stroke, lw = 6) {
+  ctx.font = font; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (stroke) { ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.strokeText(str, x, y); }
+  ctx.fillStyle = fill; ctx.fillText(str, x, y);
+}
+function fitText(str, maxW, weight, size, family) {
+  let s = size; ctx.font = weight + ' ' + s + 'px ' + family;
+  while (s > 10 && ctx.measureText(str).width > maxW) { s -= 1; ctx.font = weight + ' ' + s + 'px ' + family; }
+  return ctx.font;
+}
+
+function drawTrack() {
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  g.addColorStop(0, '#1b1e23'); g.addColorStop(0.5, '#23272d'); g.addColorStop(1, '#1a1d22');
+  ctx.fillStyle = g; ctx.fillRect(0, LANE_TOP - 10, W, H - LANE_TOP + 10);
+  for (let i = 0; i < VISIBLE; i++) {
+    const y = LANE_TOP + i * LANE_H;
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,.025)' : 'rgba(0,0,0,.08)';
+    ctx.fillRect(0, y, W, LANE_H);
+    const l = visible[i];
+    if (l) { ctx.globalAlpha = 0.05 * l.alpha; ctx.fillStyle = l.colors[0] || '#fff'; ctx.fillRect(0, y, W, LANE_H); ctx.globalAlpha = 1; }
+  }
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 4; ctx.setLineDash([46, 34]); ctx.lineDashOffset = roadScroll;
+  for (let i = 1; i < VISIBLE; i++) { const y = LANE_TOP + i * LANE_H; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(0, LANE_TOP - 6, W, 5); ctx.fillRect(0, LANE_TOP + VISIBLE * LANE_H + 1, W, 5);
+  // painted country names follow their car's lane (so reordering stays smooth)
+  for (const l of lanes) {
+    if (l.alpha <= 0.01) continue;
+    ctx.save();
+    ctx.globalAlpha = l.alpha;
+    ctx.font = '900 92px "Arial Black", Impact, sans-serif';
+    const nm = (l.trackName || l.name).toUpperCase();
+    fitText(nm, 720, '900', 92, '"Arial Black", Impact, sans-serif');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,.075)';
+    ctx.fillText(nm, 610, l.drawY + 4);
+    ctx.restore();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(START_X - CAR_W / 2 - 14, LANE_TOP, 5, VISIBLE * LANE_H);
+  const sq = 23;
+  for (let yy = LANE_TOP - 6, r = 0; yy < LANE_TOP + VISIBLE * LANE_H + 6; yy += sq, r++) {
+    for (let cN = 0; cN < 2; cN++) {
+      ctx.fillStyle = (r + cN) % 2 ? '#0b0b0b' : '#f4f4f4';
+      ctx.fillRect(FINISH_X + cN * sq, yy, sq, Math.min(sq, LANE_TOP + VISIBLE * LANE_H + 6 - yy));
+    }
+  }
+  ctx.save(); ctx.shadowColor = '#ffe66d'; ctx.shadowBlur = 18 + Math.sin(time * 4) * 6; ctx.strokeStyle = 'rgba(255,230,109,.9)'; ctx.lineWidth = 4;
+  ctx.strokeRect(FINISH_X, LANE_TOP - 6, FINISH_W, VISIBLE * LANE_H + 12); ctx.restore();
+}
+
+function drawLegend() {
+  for (const l of lanes) {
+    if (l.alpha <= 0.01) continue;
+    const y = l.drawY;
+    const pw = 206, ph = 58;
+    const x = 10;
+    ctx.save();
+    ctx.globalAlpha = l.alpha;
+    ctx.fillStyle = 'rgba(8,10,14,.82)';
+    const ts = TIER_STYLE[l.tier] || TIER_STYLE[0];
+    ctx.strokeStyle = l.boostLevel > 0.05 ? (ts.glow || l.colors.find((k) => k !== '#FFFFFF' && k !== '#000000') || '#fff') : 'rgba(255,255,255,.25)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(x, y - ph / 2, pw, ph, 16); ctx.fill(); ctx.stroke();
+    drawFlag(ctx, l.code, x + 10, y - 19, 56, 38);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    const label = l.giftName || 'Any gift';
+    fitText(label, 124, '800', 21, 'Arial, sans-serif');
+    ctx.fillText(label, x + 76, y - 9);
+    ctx.fillStyle = l.giftName ? 'rgba(255,255,255,.6)' : 'rgba(140,220,255,.75)';
+    const sub = l.shortName || l.name;
+    fitText(sub, 124, '700', 16, 'Arial, sans-serif');
+    ctx.fillText(sub, x + 76, y + 13);
+    ctx.restore();
+  }
+}
+
+function rankList() {
+  return COUNTRIES.map((c, i) => ({ ...c, i, score: scores[c.id] || 0 }))
+    .sort((a, b) => b.score - a.score || a.i - b.i);
+}
+
+function drawScoreboard() {
+  const g = ctx.createLinearGradient(0, 0, 0, TOP_H);
+  g.addColorStop(0, '#0a0c12'); g.addColorStop(1, '#141824');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, TOP_H);
+  ctx.save();
+  ctx.font = '900 50px "Arial Black", Impact, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const tg = ctx.createLinearGradient(0, 8, 0, 62); tg.addColorStop(0, '#fff4b0'); tg.addColorStop(0.5, '#ffc93c'); tg.addColorStop(1, '#e08a00');
+  ctx.lineWidth = 8; ctx.strokeStyle = '#000'; ctx.lineJoin = 'round'; ctx.strokeText('AFRICA CUP LIVE', W / 2, 40);
+  ctx.fillStyle = tg; ctx.fillText('AFRICA CUP LIVE', W / 2, 40);
+  ctx.restore();
+  const live = status.tiktok && status.tiktok.status === 'connected';
+  ctx.fillStyle = live ? '#ff2c55' : (status.demoMode ? '#ffb020' : '#777');
+  ctx.beginPath(); ctx.arc(40, 40, 11, 0, Math.PI * 2); ctx.fill();
+  text(live ? 'LIVE' : (status.demoMode ? 'DEMO' : 'OFFLINE'), 58, 41, '800 22px Arial', '#fff', 'left');
+  text('54 COUNTRIES · HEAT ' + heat, W - 24, 41, '800 22px Arial', 'rgba(255,255,255,.8)', 'right');
+
+  const ranks = rankList();
+  const medals = [
+    { label: '1', a: '#ffe27a', b: '#d99a12', ring: '#fff1b8' },
+    { label: '2', a: '#f1f3f6', b: '#9aa3ad', ring: '#ffffff' },
+    { label: '3', a: '#f0b27a', b: '#a05a2c', ring: '#ffd2ad' },
+  ];
+  const cardW = 340, gap = 14, x0 = (W - (cardW * 3 + gap * 2)) / 2, y0 = 82, cardH = 140;
+  for (let k = 0; k < 3; k++) {
+    const r = ranks[k]; const m = medals[k];
+    const x = x0 + k * (cardW + gap);
+    ctx.save();
+    const cg = ctx.createLinearGradient(x, y0, x, y0 + cardH);
+    cg.addColorStop(0, m.a); cg.addColorStop(1, m.b);
+    ctx.fillStyle = cg; ctx.beginPath(); ctx.roundRect(x, y0, cardW, cardH, 22); ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = m.ring; ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.arc(x + 44, y0 + 40, 28, 0, Math.PI * 2); ctx.fill();
+    text(m.label, x + 44, y0 + 42, '900 34px "Arial Black", Arial', '#fff');
+    if (r) {
+      drawFlag(ctx, r.code, x + 84, y0 + 18, 96, 64);
+      const nm = (r.shortName || r.name).toUpperCase();
+      ctx.fillStyle = '#1a1206'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      fitText(nm, cardW - 24, '900', 28, '"Arial Black", Arial');
+      ctx.fillText(nm, x + cardW / 2, y0 + 106);
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.roundRect(x + cardW - 96, y0 + 26, 80, 48, 14); ctx.fill();
+      text(String(r.score), x + cardW - 56, y0 + 51, '900 34px "Arial Black", Arial', '#fff');
+    }
+    ctx.restore();
+  }
+}
+
+function drawCars(dt) {
+  const now = performance.now();
+  // HYPER bursts
+  bursts = bursts.filter((b) => now - b.born < b.life);
+  for (const b of bursts) {
+    if (b.lane.alpha <= 0.01) continue;
+    const k = (now - b.born) / b.life;
+    ctx.save(); ctx.globalAlpha = (1 - k) * b.lane.alpha;
+    ctx.strokeStyle = '#7df9ff'; ctx.lineWidth = 8 * (1 - k) + 1; ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 24;
+    ctx.beginPath(); ctx.arc(b.lane.x, b.lane.drawY, 40 + k * 150, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#ff4fd8'; ctx.beginPath(); ctx.arc(b.lane.x, b.lane.drawY, 20 + k * 100, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  for (const l of lanes) {
+    if (l.alpha <= 0.01) continue;
+    const y = l.drawY + Math.sin(time * 3 + l.wobble) * 2;
+    ctx.save(); ctx.globalAlpha = l.alpha;
+    drawCar(ctx, l, l.x, y, time);
+    ctx.font = '900 22px "Arial Black", Arial';
+    const tw = ctx.measureText(l.code).width + 18;
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.roundRect(l.x - tw / 2, y - CAR_H / 2 - 34, tw, 28, 8); ctx.fill();
+    text(l.code, l.x, y - CAR_H / 2 - 20, '900 22px "Arial Black", Arial', '#fff');
+    ctx.restore();
+  }
+}
+
+function drawPopups() {
+  const now = performance.now();
+  popups = popups.filter((p) => now - p.born < p.life);
+  const perCar = {};
+  for (const p of popups) {
+    const lane = p.car;
+    if (lane.alpha <= 0.05) continue; // only show popups for cars on screen
+    const age = (now - p.born) / p.life;
+    const stack = (perCar[lane.id] = (perCar[lane.id] || 0) + 1) - 1;
+    const alpha = age < 0.1 ? age / 0.1 : age > 0.75 ? 1 - (age - 0.75) / 0.25 : 1;
+    const pop = age < 0.15 ? 0.6 + (age / 0.15) * 0.55 : age < 0.25 ? 1.15 - ((age - 0.15) / 0.1) * 0.15 : 1;
+    let px = lane.x + CAR_W / 2 + 30;
+    const py = lane.drawY - 10 - age * 40 - stack * 78;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha) * lane.alpha;
+    if (p.source === 'chat') {
+      const label = '@' + p.sender + '  ' + p.name;
+      ctx.font = '800 24px Arial';
+      const w = Math.min(520, ctx.measureText(label).width + 70);
+      if (px + w > W - 10) px = W - 10 - w;
+      ctx.fillStyle = 'rgba(10,14,24,.85)'; ctx.beginPath(); ctx.roundRect(px, py - 22, w, 44, 22); ctx.fill();
+      drawFlag(ctx, p.code, px + 8, py - 13, 38, 26);
+      text(label, px + 54, py + 1, '800 24px Arial', '#bfe9ff', 'left');
+    } else {
+      const tier = p.tier;
+      const mtxt = 'x' + p.mult;
+      ctx.font = '900 64px "Arial Black", Impact, sans-serif';
+      const mw = ctx.measureText(mtxt).width;
+      const tierName = TIER_STYLE[tier].name;
+      ctx.font = '900 30px "Arial Black", Arial';
+      const tw = tierName ? ctx.measureText(tierName + '!').width + 16 : 0;
+      const info = (p.giftName || 'Gift') + ' · ' + p.coins + ' coin' + (p.coins > 1 ? 's' : '') + ' · @' + p.sender;
+      ctx.font = '800 22px Arial';
+      const iw = ctx.measureText(info).width;
+      const boxW = Math.max(mw + tw + 84, iw + 28, 190);
+      const scale = pop * (1 + tier * 0.06);
+      if (px + boxW * scale > W - 8) px = W - 8 - boxW * scale;
+      ctx.translate(px, py); ctx.scale(scale, scale);
+      const styles = [
+        { bg: 'rgba(8,10,16,.84)', stroke: 'rgba(255,255,255,.5)', a: '#ffffff', b: '#8fe3ff' },
+        { bg: 'rgba(70,48,0,.88)', stroke: '#ffd23c', a: '#fff7c2', b: '#ffbf1f' },
+        { bg: 'rgba(80,0,50,.88)', stroke: '#ff5cc0', a: '#ffd6a0', b: '#ff3fa4' },
+        { bg: 'rgba(0,40,70,.9)', stroke: '#7df9ff', a: '#ffffff', b: '#3fe0ff' },
+      ][tier];
+      ctx.shadowColor = styles.stroke; ctx.shadowBlur = 10 + tier * 14;
+      ctx.fillStyle = styles.bg; ctx.strokeStyle = styles.stroke; ctx.lineWidth = 3 + tier;
+      ctx.beginPath(); ctx.roundRect(0, -52, boxW, 104, 20); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0;
+      drawFlag(ctx, p.code, 12, -42, 44, 30);
+      const mg = ctx.createLinearGradient(0, -40, 0, 20); mg.addColorStop(0, styles.a); mg.addColorStop(1, styles.b);
+      text(mtxt, 64, -12, '900 ' + (p.mult >= 1000 ? 44 : p.mult >= 100 ? 52 : 62) + 'px "Arial Black", Impact, sans-serif', mg, 'left', '#000', 8);
+      if (tierName) {
+        ctx.font = '900 ' + (p.mult >= 1000 ? 44 : p.mult >= 100 ? 52 : 62) + 'px "Arial Black", Impact, sans-serif';
+        const mx = 64 + ctx.measureText(mtxt).width + 14;
+        text(tierName + '!', mx, -10, '900 30px "Arial Black", Arial', styles.b, 'left', '#000', 6);
+      }
+      const short = info.length > 34 ? info.slice(0, 33) + '…' : info;
+      fitText(short, boxW - 24, '800', 22, 'Arial');
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'; ctx.fillText(short, 14, 31);
+    }
+    ctx.restore();
+  }
+}
+
+function drawVictory() {
+  if (phase !== 'celebrate' || !winner) return;
+  const p = Math.min(1, phaseT / 400);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,' + 0.45 * p + ')'; ctx.fillRect(0, LANE_TOP, W, H - LANE_TOP);
+  for (const c of confetti) { ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.r); ctx.fillStyle = c.col; ctx.fillRect(-c.s / 2, -c.s / 4, c.s, c.s / 2); ctx.restore(); }
+  const bw = 860, bh = 300, bx = (W - bw) / 2, by = H / 2 - bh / 2;
+  ctx.translate(W / 2, H / 2); ctx.scale(0.7 + 0.3 * p, 0.7 + 0.3 * p); ctx.translate(-W / 2, -H / 2);
+  ctx.shadowColor = '#ffd34d'; ctx.shadowBlur = 50;
+  const g = ctx.createLinearGradient(bx, by, bx, by + bh); g.addColorStop(0, '#2a2108'); g.addColorStop(1, '#0d0b06');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 36); ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 6; ctx.strokeStyle = '#ffd34d'; ctx.stroke();
+  text('WINNER', W / 2, by + 58, '900 46px "Arial Black", Arial', '#ffd34d');
+  drawFlag(ctx, winner.code, W / 2 - 90, by + 100, 180, 120);
+  const nm = winner.name.toUpperCase();
+  fitText(nm, bw - 60, '900', 52, '"Arial Black", Arial');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#000'; ctx.lineWidth = 8; ctx.strokeText(nm, W / 2, by + 258);
+  ctx.fillStyle = '#fff'; ctx.fillText(nm, W / 2, by + 258);
+  ctx.restore();
+  if (flash > 0) { ctx.fillStyle = 'rgba(255,255,255,' + flash * 0.6 + ')'; ctx.fillRect(0, 0, W, H); }
+}
+
+// ================= UPDATE =================
+function update(dt) {
+  time += dt;
+  const now = performance.now();
+  roadScroll += dt * 260;
+  if (phase === 'race') {
+    let finisher = null;
+    for (const l of lanes) {
+      let extra = 0, lvl = 0, tier = 0;
+      l.boosts = l.boosts.filter((b) => now - b.start < b.dur);
+      for (const b of l.boosts) { const k = 1 - (now - b.start) / b.dur; extra += b.power * (0.35 + 0.65 * k); lvl += (b.chat ? 0.25 : 1) * k; tier = Math.max(tier, b.tier || 0); }
+      l.tier = tier;
+      l.boostLevel += (Math.min(1, lvl) - l.boostLevel) * Math.min(1, dt * 8);
+      l.activity *= Math.exp(-dt / 5);
+      const v = (TUNE.baseSpeed || 22) * l.base + extra;
+      l.x += v * dt;
+      if (l.x + CAR_W / 2 >= FINISH_X && (!finisher || l.x > finisher.x)) finisher = l;
+    }
+    reorderT += dt;
+    if (reorderT >= 0.2) { reorderT = 0; computeVisible(false); }
+    if (finisher) {
+      const l = finisher;
+      l.x = FINISH_X - CAR_W / 2;
+      phase = 'celebrate'; phaseT = 0; winner = l; flash = 1;
+      reportWin(l.id);
+      confetti = Array.from({ length: 180 }, () => ({ x: Math.random() * W, y: LANE_TOP - Math.random() * 600, vx: (Math.random() - 0.5) * 120, vy: 200 + Math.random() * 400, r: Math.random() * 6, vr: (Math.random() - 0.5) * 10, s: 12 + Math.random() * 16, col: ['#ffd34d', '#ff2c55', '#25f4ee', '#fff', ...l.colors][Math.floor(Math.random() * 8)] }));
+    }
+  } else {
+    phaseT += dt * 1000;
+    for (const l of lanes) l.boostLevel *= 0.95;
+    for (const c of confetti) { c.x += c.vx * dt; c.y += c.vy * dt; c.r += c.vr * dt; }
+    flash = Math.max(0, flash - dt * 2.5);
+    if (phaseT >= (TUNE.heatCelebrationMs || 3000)) resetHeat(true);
+  }
+  // smooth lane movement + fade in/out
+  const k = Math.min(1, dt * 7);
+  for (const l of lanes) {
+    // instant lane assignment: labels stay crisp and never overlap or leave gaps while lanes reorder
+    if (l.slot >= 0) { l.drawY = laneCenterY(l.slot); l.alpha = 1; }
+    else l.alpha = 0;
+  }
+}
+
+function frame(t) {
+  const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
+  if (lanes.length) {
+    update(dt);
+    ctx.clearRect(0, 0, W, H);
+    drawTrack();
+    drawCars(dt);
+    drawLegend();
+    drawPopups();
+    drawScoreboard();
+    drawVictory();
+  } else {
+    ctx.fillStyle = '#0b0d10'; ctx.fillRect(0, 0, W, H);
+    text('Loading Africa Cup Live…', W / 2, H / 2, '700 48px Arial', '#fff');
+  }
+  requestAnimationFrame(frame);
+}
+
+// ================= NETWORK =================
+let ws = null, retry = 1000;
+function setBadge(s) { document.getElementById('badge').textContent = HIDE_BADGE ? '' : s; }
+
+function connectGame() {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host);
+  ws.onopen = () => { retry = 1000; setBadge('connected to game server'); };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'hello') {
+      CFG = m.config; COUNTRIES = CFG.countries; TUNE = CFG.tuning || {}; scores = m.scores || {};
+      if (m.status) status = m.status;
+      if (!lanes.length) setupLanes();
+    } else if (m.type === 'boost') applyBoost(m);
+    else if (m.type === 'scores') scores = m.scores || scores;
+    else if (m.type === 'status') status = m;
+    else if (m.type === 'reset') { scores = Object.fromEntries(COUNTRIES.map((c) => [c.id, 0])); heat = 1; resetHeat(false); }
+  };
+  ws.onclose = () => { setBadge('reconnecting…'); setTimeout(connectGame, retry); retry = Math.min(10000, retry * 1.5); };
+}
+
+// ---- TikFinity fallback (?tikfinity=1) ----
+const tfTeams = new Map(), tfChatCd = new Map(), tfStreak = new Map();
+function normTxt(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+function tfCountryFromChat(t) {
+  const s = ' ' + normTxt(t) + ' ';
+  const list = [];
+  for (const c of COUNTRIES) for (const a of new Set([c.name, ...(c.aliases || [])])) list.push([normTxt(a), c.id]);
+  list.sort((a, b) => b[0].length - a[0].length);
+  for (const [a, id] of list) if (a && s.includes(' ' + a + ' ')) return id;
+  return null;
+}
+function tfCountryForGift(name) { const n = normTxt(name); const c = COUNTRIES.find((c) => normTxt(c.giftName) === n); return c ? c.id : null; }
+function handleTikFinity(msg) {
+  const ev = msg.event || msg.type; const d = msg.data || msg;
+  if (ev === 'chat') {
+    const uid = d.uniqueId || d.userId || 'u';
+    const cid = tfCountryFromChat(d.comment || d.text || '');
+    if (!cid) return;
+    tfTeams.set(uid, cid);
+    const now = Date.now();
+    if (now - (tfChatCd.get(uid) || 0) < (TUNE.chatCooldownMs || 8000)) return;
+    tfChatCd.set(uid, now);
+    applyBoost({ countryId: cid, coins: 1, source: 'chat', sender: d.nickname || uid });
+  } else if (ev === 'gift') {
+    const uid = d.uniqueId || d.userId || 'u';
+    const rc = Math.max(1, Number(d.repeatCount) || 1);
+    let count = rc;
+    if (Number(d.giftType) === 1) {
+      const key = uid + '|' + d.giftId; const last = tfStreak.get(key) || 0;
+      count = rc - last;
+      if (d.repeatEnd) tfStreak.delete(key); else tfStreak.set(key, Math.max(last, rc));
+      if (count <= 0) return;
+    }
+    const cid = tfCountryForGift(d.giftName) || tfTeams.get(uid);
+    if (!cid) return;
+    applyBoost({ countryId: cid, coins: Math.max(1, Number(d.diamondCount) || 1) * count, repeatCount: count, giftName: d.giftName, sender: d.nickname || uid, source: 'gift' });
+  }
+}
+function connectTikFinity() {
+  fetch('/config.json').then((r) => r.json()).then((cfg) => {
+    CFG = cfg; COUNTRIES = cfg.countries; TUNE = cfg.tuning || {}; scores = Object.fromEntries(COUNTRIES.map((c) => [c.id, 0]));
+    setupLanes();
+    const open = () => {
+      const t = new WebSocket('ws://127.0.0.1:21213/');
+      t.onopen = () => setBadge('TikFinity connected');
+      t.onmessage = (ev) => { try { handleTikFinity(JSON.parse(ev.data)); } catch {} };
+      t.onclose = () => { setBadge('TikFinity not reachable - retrying'); setTimeout(open, 3000); };
+    };
+    open();
+    // keep leaderboard in sync across reloads within this browser
+    try { const s = JSON.parse(localStorage.getItem('acr_scores') || '{}'); for (const k in s) if (k in scores) scores[k] = s[k]; } catch {}
+    setInterval(() => { try { localStorage.setItem('acr_scores', JSON.stringify(scores)); } catch {} }, 2000);
+  });
+}
+
+if (TIKFINITY) connectTikFinity(); else connectGame();
+requestAnimationFrame(frame);
+window.__ACR = { lanes, applyBoost, get visible() { return visible.map(l => l.code); }, get scores() { return scores; }, get phase() { return phase; } };
+})();
+</script>
+</body>
+</html>
