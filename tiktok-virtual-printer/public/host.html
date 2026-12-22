@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Virtual Printer - Host Control Panel</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27><text y=%2713%27 font-size=%2713%27>🖨️</text></svg>">
+<style>
+  :root { --bg:#0d0f14; --card:#171a22; --line:#2a2f3b; --txt:#eef1f6; --mut:#98a0b3; --pink:#fe2c55; --cyan:#25f4ee; --gold:#ffc93c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:22px; letter-spacing:.5px; }
+  header h1 span { color:var(--gold); }
+  header a { color:var(--cyan); margin-left:auto; }
+  main { display:grid; grid-template-columns: 1fr 1fr; gap:18px; padding:18px 24px; max-width:1400px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .card h2 { margin:0 0 12px; font-size:16px; color:var(--mut); text-transform:uppercase; letter-spacing:1px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:8px 0 4px; }
+  input { width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:#0f1218; color:var(--txt); font-size:15px; }
+  button { cursor:pointer; border:0; border-radius:9px; padding:9px 14px; font-weight:700; font-size:14px; background:#2a3040; color:#fff; }
+  button:hover { filter:brightness(1.15); }
+  button.primary { background:var(--pink); }
+  button.good { background:#1f9d55; }
+  button.warn { background:#b7791f; }
+  button.danger { background:#7a2330; }
+  button.gold { background:linear-gradient(90deg,#b3122b,#d9a319); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:#0f1218; border:1px solid var(--line); font-size:13px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#777; display:inline-block; }
+  .dot.on { background:#22c55e; } .dot.wait { background:#f59e0b; } .dot.err { background:#ef4444; }
+  #log { height:420px; overflow:auto; background:#0b0d12; border:1px solid var(--line); border-radius:10px; padding:8px 10px; font:13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  #log div { border-bottom:1px dashed #1d2230; padding:2px 0; }
+  .k-gift, .k-test { color:#ffd27a; } .k-demo { color:#cdbf8a; } .k-chat { color:#8fe3ff; } .k-error { color:#ff7b7b; } .k-system { color:#c9b6ff; }
+  .t-vip { color:#ff7b9a !important; font-weight:700; } .t-big { color:#ffd75a !important; }
+  .msg { margin-top:8px; min-height:20px; font-size:14px; }
+  .msg.err { color:#ff7b7b; } .msg.ok { color:#7CFC98; }
+  .hint { color:var(--mut); font-size:13px; margin-top:8px; }
+  .stat { font-size:30px; font-weight:800; }
+  .grid3 { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  .mini { background:#0f1218; border:1px solid var(--line); border-radius:10px; padding:10px; text-align:center; }
+  .mini span { color:var(--mut); font-size:12px; }
+  ol { margin:6px 0 0 18px; padding:0; } li { margin:3px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🖨️ <span>VIRTUAL PRINTER</span> · Host Control Panel</h1>
+  <a href="/" target="_blank">Open the printer screen ↗</a>
+</header>
+<main>
+  <section class="card">
+    <h2>TikTok Live connection</h2>
+    <div class="row">
+      <span class="pill"><span id="ttDot" class="dot"></span> TikTok: <b id="ttState">…</b></span>
+      <span class="pill">Demo mode: <b id="demoState">…</b></span>
+      <span class="pill">Campfire: <b id="fireState">…</b></span>
+      <span class="pill">Printer screens open: <b id="clients">0</b></span>
+    </div>
+    <label for="username">Your TikTok username (you must be LIVE)</label>
+    <input id="username" placeholder="e.g. mytiktokname" autocomplete="off">
+    <label for="apikey">EulerStream API key (optional)</label>
+    <input id="apikey" placeholder="optional - from eulerstream.com" autocomplete="off" type="password">
+    <div class="row">
+      <button class="primary" id="btnConnect">Connect to my LIVE</button>
+      <button id="btnDisconnect">Disconnect</button>
+      <button class="warn" id="btnDemo">Toggle Demo Mode</button>
+      <button id="btnFire">Toggle Campfire</button>
+      <button class="danger" id="btnClear">Clear Paper</button>
+    </div>
+    <div class="msg" id="connMsg"></div>
+    <p class="hint">When you connect successfully, Demo Mode turns off automatically so only real viewer gifts are printed. Start your TikTok LIVE first, then connect.</p>
+  </section>
+
+  <section class="card">
+    <h2>Print queue & stats</h2>
+    <div class="grid3">
+      <div class="mini"><div class="stat" id="qCount">0</div><span>waiting in queue</span></div>
+      <div class="mini"><div class="stat" id="sPrints">0</div><span>portraits printed</span></div>
+      <div class="mini"><div class="stat" id="sVip">0</div><span>Legendary VIPP</span></div>
+      <div class="mini"><div class="stat" id="sCoins">0</div><span>coins received</span></div>
+    </div>
+    <h2 style="margin-top:16px">Top printers</h2>
+    <ol id="top"></ol>
+  </section>
+
+  <section class="card">
+    <h2>Quick test prints</h2>
+    <label for="testName">Username to print</label>
+    <input id="testName" placeholder="e.g. NIKA-UN" autocomplete="off">
+    <div class="row">
+      <button id="btnT1">Test Print (1 coin)</button>
+      <button class="warn" id="btnT2">Test Big (15 coins)</button>
+      <button class="gold" id="btnT3">Test Legendary VIPP (100 coins)</button>
+    </div>
+    <div class="row">
+      <button id="btnT4">Test 4 small prints (2x2 grid)</button>
+      <label style="margin:0 0 0 8px">Custom coins</label>
+      <input id="customCoins" type="number" min="1" value="50" style="width:100px">
+      <button id="btnCustom">Print custom</button>
+    </div>
+    <div class="msg" id="testMsg"></div>
+    <p class="hint">1–9 coins = small Print · 10–99 coins = Big · 100+ coins = Legendary VIPP (jumps to the front of the queue). Change the thresholds in config.json.</p>
+  </section>
+
+  <section class="card">
+    <h2>Live event log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let lastStatus = null;
+  async function api(path, body) {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return r.json();
+  }
+  function addLog(e) {
+    const d = document.createElement('div');
+    d.className = 'k-' + e.kind + (e.tier ? ' t-' + e.tier : '');
+    d.textContent = new Date(e.time).toLocaleTimeString() + '  ' + e.text;
+    const log = $('log'); const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+    log.appendChild(d); while (log.children.length > 300) log.removeChild(log.firstChild);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  function render(s) {
+    lastStatus = s;
+    const st = s.tiktok.status;
+    $('ttState').textContent = st + (s.tiktok.username ? ' (@' + s.tiktok.username + ')' : '') + (s.tiktok.error ? ' - ' + s.tiktok.error : '');
+    $('ttDot').className = 'dot ' + (st === 'connected' ? 'on' : st === 'connecting' ? 'wait' : st === 'error' ? 'err' : '');
+    $('demoState').textContent = s.demoMode ? 'ON (simulated prints)' : 'OFF';
+    $('fireState').textContent = s.showCampfire ? 'ON' : 'OFF';
+    $('clients').textContent = s.clients;
+    $('qCount').textContent = s.queue;
+    $('sPrints').textContent = s.stats.prints;
+    $('sVip').textContent = s.stats.vip;
+    $('sCoins').textContent = s.stats.coins;
+    $('top').innerHTML = (s.topPrinters || []).map((t) => '<li>@' + t.username.replace(/[<>&]/g, '') + ' · <b>' + t.coins + '</b> coins</li>').join('') || '<li style="color:#98a0b3">No prints yet</li>';
+  }
+  async function refresh() { try { render(await api('/api/status')); } catch {} }
+  async function init() { const s = await api('/api/status'); render(s); (s.log || []).forEach(addLog); setInterval(refresh, 2000); }
+  $('btnConnect').onclick = async () => {
+    $('connMsg').className = 'msg'; $('connMsg').textContent = 'Connecting…';
+    const r = await api('/api/connect', { username: $('username').value, eulerApiKey: $('apikey').value || undefined });
+    $('connMsg').className = 'msg ' + (r.ok ? 'ok' : 'err');
+    $('connMsg').textContent = r.ok ? 'Connected! Real viewer gifts now print their portraits.' : 'Could not connect: ' + r.error;
+    refresh();
+  };
+  $('btnDisconnect').onclick = async () => { await api('/api/disconnect', {}); refresh(); };
+  $('btnDemo').onclick = async () => { await api('/api/demo', { enabled: !(lastStatus && lastStatus.demoMode) }); refresh(); };
+  $('btnFire').onclick = async () => { await api('/api/campfire', { enabled: !(lastStatus && lastStatus.showCampfire) }); refresh(); };
+  $('btnClear').onclick = async () => { await api('/api/clear-paper', {}); refresh(); };
+  async function test(coins, name) {
+    const r = await api('/api/test-print', { coins, username: name || $('testName').value });
+    $('testMsg').className = 'msg ' + (r.ok ? 'ok' : 'err');
+    $('testMsg').textContent = r.ok ? 'Queued ' + r.job.tier.toUpperCase() + ' print for @' + r.job.username + ' (' + r.job.coins + ' coins).' : 'Failed';
+    refresh();
+  }
+  $('btnT1').onclick = () => test(1);
+  $('btnT2').onclick = () => test(15);
+  $('btnT3').onclick = () => test(100);
+  $('btnCustom').onclick = () => test(Math.max(1, Number($('customCoins').value) || 1));
+  $('btnT4').onclick = async () => { const names = ['ama.gh', 'kofi_237', 'dakar_sn', 'rosie.xo']; for (const n of names) await api('/api/test-print', { coins: 1, username: n }); refresh(); };
+  init();
+  function openWs() {
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.type === 'log') addLog(m.entry); if (m.type === 'status') refresh(); } catch {} };
+    ws.onclose = () => setTimeout(openWs, 2000);
+  }
+  openWs();
+})();
+</script>
+</body>
+</html>

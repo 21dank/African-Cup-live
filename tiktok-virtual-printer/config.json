@@ -1,0 +1,18 @@
+{
+  "title": "VIRTUAL PRINTER",
+  "tiers": {
+    "print": { "label": "Print", "minCoins": 1, "legend": "Print (1+ coins)" },
+    "big": { "label": "Big", "minCoins": 10, "legend": "Big (10+ coins)" },
+    "vip": { "label": "Legendary VIPP", "minCoins": 100, "legend": "Legendary VIPP (100+ coins)" }
+  },
+  "settings": {
+    "scrollSpeed": 46,
+    "catchUpScrollSpeed": 240,
+    "printSpeed": 330,
+    "showCampfire": true,
+    "demoMode": true,
+    "demoIntervalMs": 2500,
+    "smallBatchWaitMs": 1400,
+    "legendSide": "right"
+  }
+}

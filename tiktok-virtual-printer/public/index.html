@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok Live Virtual Printer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🖨️</text></svg>">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #050507; overflow: hidden; }
+  #stage { position: absolute; left: 50%; top: 50%; width: 1080px; height: 1920px; transform-origin: center center; }
+  canvas { display: block; width: 1080px; height: 1920px; }
+  #badge { position: absolute; left: 28px; top: 26px; padding: 8px 18px; border-radius: 999px; font: 700 24px system-ui, sans-serif; color: #dfe6f2; background: rgba(10,12,18,.62); border: 1px solid rgba(255,255,255,.14); letter-spacing: .5px; }
+  #badge.live { color: #7CFC98; } #badge.demo { color: #ffd27a; } #badge.off { color: #ff9a9a; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="1080" height="1920"></canvas>
+  <div id="badge" class="demo">DEMO MODE</div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const W = 1080, H = 1920;
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const stage = document.getElementById('stage'), badge = document.getElementById('badge');
+  const params = new URLSearchParams(location.search);
+  const TIKFINITY = params.get('tikfinity') === '1';
+  const HIDE_BADGE = params.get('clean') === '1';
+  if (HIDE_BADGE) badge.style.display = 'none';
+  const DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = W * DPR; cv.height = H * DPR; ctx.scale(DPR, DPR);
+
+  function fit() {
+    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+  }
+  window.addEventListener('resize', fit); fit();
+
+  // ---------- layout constants ----------
+  const PX = 64, PW = 790;                 // paper left / width
+  const PR = PX + PW;                      // paper right
+  const PAPER_TOP = 372;                   // where paper comes out under the printer
+  const PRINT_Y = 452;                     // print line (nozzle tip)
+  const RAIL_TOP = 322, RAIL_BOT = 404;    // two steel guide rails
+  const FADE_START = 1540;                 // paper fades into the bottom glow
+  const LEGEND_X = 962;
+
+  let CFG = { settings: { scrollSpeed: 46, printSpeed: 330, showCampfire: true, smallBatchWaitMs: 1400 }, tiers: { print: { minCoins: 1 }, big: { minCoins: 10 }, vip: { minCoins: 100 } } };
+  let showCampfire = true;
+  const errors = [];
+  window.addEventListener('error', (e) => errors.push(String(e.message)));
+
+  // ---------- helpers ----------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function hashStr(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function mulberry(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const FONT = '"Arial Black", "Segoe UI", Arial, sans-serif';
+  const SANS = '"Segoe UI", Roboto, Arial, sans-serif';
+  function fitText(c, text, maxW, size, weight, family) {
+    let s = size; c.font = weight + ' ' + s + 'px ' + family;
+    while (c.measureText(text).width > maxW && s > 12) { s -= 2; c.font = weight + ' ' + s + 'px ' + family; }
+    return s;
+  }
+  function fmtCoins(n) { return n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0) + 'K' : String(n); }
+
+  // ---------- avatar images ----------
+  const imgCache = new Map();
+  function proxied(job) {
+    const u = job.avatarUrl || '';
+    if (u.startsWith('/api/demo-avatar')) return u;
+    return '/api/avatar?url=' + encodeURIComponent(u) + '&name=' + encodeURIComponent(job.username || 'viewer');
+  }
+  function loadImg(job) {
+    const src = proxied(job);
+    if (imgCache.has(src)) return imgCache.get(src);
+    const entry = { img: new Image(), ok: false };
+    entry.img.onload = () => { entry.ok = true; };
+    entry.img.onerror = () => { entry.failed = true; };
+    entry.img.src = src;
+    imgCache.set(src, entry);
+    if (imgCache.size > 400) imgCache.delete(imgCache.keys().next().value);
+    return entry;
+  }
+  function drawAvatar(c, job, cx, cy, r, ring) {
+    const e = loadImg(job);
+    c.save();
+    // shadow under the photo
+    c.beginPath(); c.arc(cx, cy + 6, r + 6, 0, Math.PI * 2); c.fillStyle = 'rgba(60,40,20,.22)'; c.fill();
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.closePath(); c.clip();
+    if (e.ok) {
+      const iw = e.img.naturalWidth || 1, ih = e.img.naturalHeight || 1;
+      const s = Math.max((r * 2) / iw, (r * 2) / ih);
+      c.drawImage(e.img, cx - iw * s / 2, cy - ih * s / 2, iw * s, ih * s);
+    } else {
+      const h = hashStr(job.username); const hue = h % 360;
+      const g = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      g.addColorStop(0, 'hsl(' + hue + ',75%,58%)'); g.addColorStop(1, 'hsl(' + ((hue + 50) % 360) + ',75%,42%)');
+      c.fillStyle = g; c.fillRect(cx - r, cy - r, r * 2, r * 2);
+      c.fillStyle = '#fff'; c.font = '900 ' + Math.round(r * 0.8) + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(String(job.username || '?').slice(0, 2).toUpperCase(), cx, cy + r * 0.04);
+    }
+    c.restore();
+    // rings
+    const rw = ring.width || 8;
+    c.save();
+    c.beginPath(); c.arc(cx, cy, r + rw / 2 + 1, 0, Math.PI * 2);
+    c.lineWidth = rw + 5; c.strokeStyle = 'rgba(255,255,255,.85)'; c.stroke();
+    c.beginPath(); c.arc(cx, cy, r + rw / 2 + 1, 0, Math.PI * 2);
+    c.lineWidth = rw; c.strokeStyle = ring.color; c.stroke();
+    if (ring.inner) { c.beginPath(); c.arc(cx, cy, r - 2, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = ring.inner; c.stroke(); }
+    c.restore();
+  }
+
+  // ---------- static textures ----------
+  const grain = document.createElement('canvas'); grain.width = 512; grain.height = 512;
+  (() => {
+    const g = grain.getContext('2d'); const rnd = mulberry(7);
+    const img = g.createImageData(512, 512);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 110 + Math.floor(rnd() * 90);
+      img.data[i] = v; img.data[i + 1] = v - 8; img.data[i + 2] = v - 20; img.data[i + 3] = Math.floor(rnd() * 34);
+    }
+    g.putImageData(img, 0, 0);
+    // a few fibers
+    for (let i = 0; i < 160; i++) {
+      g.strokeStyle = 'rgba(120,90,50,' + (0.04 + rnd() * 0.06) + ')'; g.lineWidth = 1;
+      const x = rnd() * 512, y = rnd() * 512, a = rnd() * Math.PI, l = 6 + rnd() * 22;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    }
+  })();
+  const grainPattern = ctx.createPattern(grain, 'repeat');
+
+  function metalGrad(c, x0, x1, stops) {
+    const g = c.createLinearGradient(x0, 0, x1, 0);
+    for (const [o, col] of stops) g.addColorStop(o, col);
+    return g;
+  }
+  const STEEL = [[0, '#5d636c'], [0.08, '#c9ced6'], [0.2, '#8b919b'], [0.35, '#f2f4f7'], [0.5, '#a4aab3'], [0.65, '#dfe3e8'], [0.82, '#7c828b'], [1, '#4d525a']];
+
+  // ---------- background: dark studio + printer chassis ----------
+  const bg = document.createElement('canvas'); bg.width = W * DPR; bg.height = H * DPR;
+  (() => {
+    const c = bg.getContext('2d'); c.scale(DPR, DPR);
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1a1c22'); g.addColorStop(0.18, '#0e0f13'); g.addColorStop(1, '#07070a');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // subtle studio light from above
+    const spot = c.createRadialGradient(W / 2, -80, 40, W / 2, -80, 900);
+    spot.addColorStop(0, 'rgba(190,205,230,.20)'); spot.addColorStop(1, 'rgba(190,205,230,0)');
+    c.fillStyle = spot; c.fillRect(0, 0, W, 900);
+
+    // printer chassis frame
+    const ch = c.createLinearGradient(0, 0, 0, 380);
+    ch.addColorStop(0, '#3a3e46'); ch.addColorStop(0.5, '#23262c'); ch.addColorStop(1, '#15171b');
+    c.fillStyle = ch; c.fillRect(0, 0, W, 392);
+    // brushed lines
+    const rnd = mulberry(3);
+    for (let i = 0; i < 700; i++) { c.fillStyle = 'rgba(255,255,255,' + rnd() * 0.035 + ')'; c.fillRect(rnd() * W, rnd() * 392, 30 + rnd() * 160, 1); }
+    // side pillars
+    for (const x of [0, W - 44]) {
+      c.fillStyle = metalGrad(c, x, x + 44, STEEL); c.fillRect(x, 0, 44, 420);
+      c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(x === 0 ? 40 : x, 0, 4, 420);
+    }
+    // top lip
+    c.fillStyle = metalGrad(c, 0, W, [[0, '#4b5058'], [0.5, '#9aa0a9'], [1, '#4b5058']]); c.fillRect(0, 0, W, 10);
+
+    // brand plate
+    rr(c, 300, 70, 480, 120, 18); c.fillStyle = '#15171c'; c.fill();
+    c.lineWidth = 3; c.strokeStyle = metalGrad(c, 300, 780, STEEL); c.stroke();
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    const tg = c.createLinearGradient(0, 84, 0, 160);
+    tg.addColorStop(0, '#ffffff'); tg.addColorStop(0.5, '#c3c9d2'); tg.addColorStop(1, '#7d838c');
+    c.font = '900 58px ' + FONT; c.fillStyle = tg; c.fillText('VIRTUAL PRINTER', 540, 122);
+    c.font = '700 22px ' + SANS; c.fillStyle = '#8d95a3'; c.fillText('GIFTS  PRINT  YOUR  PORTRAIT', 540, 166);
+    // screws on plate
+    for (const [sx, sy] of [[318, 88], [762, 88], [318, 172], [762, 172]]) { c.beginPath(); c.arc(sx, sy, 6, 0, 7); c.fillStyle = '#8b919b'; c.fill(); c.strokeStyle = '#2a2d33'; c.lineWidth = 2; c.beginPath(); c.moveTo(sx - 4, sy); c.lineTo(sx + 4, sy); c.stroke(); }
+
+    // status lamps on chassis
+    for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(110 + i * 34, 130, 9, 0, 7); c.fillStyle = ['#1f3d2a', '#3d361f', '#3d1f24'][i]; c.fill(); }
+
+    // paper output slot (dark gap)
+    c.fillStyle = '#050506'; rr(c, PX - 26, 262, PW + 52, 50, 10); c.fill();
+    c.fillStyle = metalGrad(c, 0, W, [[0, '#3c4047'], [0.5, '#8d939c'], [1, '#3c4047']]); c.fillRect(PX - 30, 256, PW + 60, 8);
+
+    // two steel guide rails across the middle-upper area
+    for (const ry of [RAIL_TOP, RAIL_BOT]) {
+      c.fillStyle = 'rgba(0,0,0,.55)'; rr(c, 20, ry + 12, W - 40, 14, 7); c.fill();
+      const rg = c.createLinearGradient(0, ry - 13, 0, ry + 13);
+      rg.addColorStop(0, '#4a4f57'); rg.addColorStop(0.25, '#e9ecf0'); rg.addColorStop(0.45, '#a7adb6'); rg.addColorStop(0.7, '#f6f7f9'); rg.addColorStop(1, '#565b63');
+      c.fillStyle = rg; rr(c, 18, ry - 13, W - 36, 26, 13); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2; c.beginPath(); c.moveTo(40, ry - 7); c.lineTo(W - 40, ry - 7); c.stroke();
+      // rail end brackets
+      for (const bx of [8, W - 48]) { c.fillStyle = metalGrad(c, bx, bx + 40, STEEL); rr(c, bx, ry - 26, 40, 52, 8); c.fill(); c.strokeStyle = '#1b1d21'; c.lineWidth = 2; c.stroke(); }
+    }
+    // paper shadow sides on background
+    c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(PX - 14, PAPER_TOP, 14, H - PAPER_TOP); c.fillRect(PR, PAPER_TOP, 14, H - PAPER_TOP);
+  })();
+
+  // ---------- paper buffer (content is stamped permanently here) ----------
+  const BUF_H = 2800;           // paper coords: PRINT_Y maps to scroll
+  const buf = document.createElement('canvas'); buf.width = PW * DPR; buf.height = BUF_H * DPR;
+  const bctx = buf.getContext('2d'); bctx.scale(DPR, DPR);
+  function bufY(p) { return PRINT_Y + scroll - p; }
+  function blockTopY(b) { return b.fixedTop != null ? b.fixedTop : bufY(b.top + b.height); }
+  function blockBotY(b) { return blockTopY(b) + b.height; }
+
+  // paper base (drawn every frame, scrolls with content)
+  function drawPaperBase() {
+    const top = PAPER_TOP - 40;
+    const g = ctx.createLinearGradient(PX, 0, PR, 0);
+    g.addColorStop(0, '#d9bf95'); g.addColorStop(0.05, '#efdcb8'); g.addColorStop(0.5, '#f3e3c4'); g.addColorStop(0.95, '#ecd7b0'); g.addColorStop(1, '#d3b78c');
+    ctx.fillStyle = g; ctx.fillRect(PX, top, PW, H - top);
+    // grain scrolling with the paper
+    ctx.save();
+    ctx.beginPath(); ctx.rect(PX, top, PW, H - top); ctx.clip();
+    const off = ((scroll % 512) + 512) % 512;
+    ctx.translate(0, off - 512);
+    ctx.fillStyle = grainPattern; ctx.fillRect(PX, top, PW, H - top + 1024);
+    ctx.restore();
+    // perforated side edges (tractor-feed holes)
+    const pitch = 46;
+    const start = -(((scroll % pitch) + pitch) % pitch);
+    for (const hx of [PX + 22, PR - 22]) {
+      for (let y = top + start; y < H + pitch; y += pitch) {
+        ctx.beginPath(); ctx.arc(hx, y + 3, 9, 0, Math.PI * 2); ctx.fillStyle = 'rgba(70,50,25,.28)'; ctx.fill();
+        ctx.beginPath(); ctx.arc(hx, y, 9, 0, Math.PI * 2); ctx.fillStyle = '#15130f'; ctx.fill();
+        ctx.beginPath(); ctx.arc(hx, y - 1.5, 7.5, 0, Math.PI * 2); ctx.fillStyle = '#0a0a0b'; ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(120,90,50,.25)'; ctx.lineWidth = 2; ctx.setLineDash([6, 8]);
+      const lx = hx === PX + 22 ? PX + 44 : PR - 44;
+      ctx.beginPath(); ctx.moveTo(lx, top); ctx.lineTo(lx, H); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+
+  // ---------- print jobs & layout ----------
+  const queue = [];       // pending jobs in print order
+  const blocks = [];      // blocks laid out on paper
+  let scroll = 0;         // paper coordinate currently under PRINT_Y
+  let nextTop = 30;       // next free paper coordinate
+  let current = null;     // block being printed
+  let smallWaitUntil = 0;
+  let headX = PX + PW / 2, headDir = 1, headActive = false;
+  let totalPrinted = 0;
+  const BAND = 26;
+
+  const SMALL_H = 300, BIG_H = 650, VIP_H = 770;
+  const CONTENT_L = 58, CONTENT_R = PW - 58; // inside perforations (buffer coords)
+
+  function insertJob(job) {
+    job.img = loadImg(job);
+    if (job.tier === 'vip') {
+      let i = 0; while (i < queue.length && queue[i].tier === 'vip') i++;
+      queue.splice(i, 0, job);
+    } else queue.push(job);
+  }
+
+  function layoutBlock(jobs, tier) {
+    const b = { tier, jobs, top: Math.max(nextTop, scroll + 10), height: 0, revealed: 0, done: false, sweeps: 0 };
+    if (tier === 'print') {
+      const n = jobs.length;
+      b.cols = n === 1 ? 1 : 2;
+      b.rows = n <= 2 ? 1 : 2;
+      b.height = SMALL_H * b.rows + 10;
+    } else if (tier === 'big') b.height = BIG_H;
+    else b.height = VIP_H;
+    nextTop += b.height + 26;
+    blocks.push(b);
+    return b;
+  }
+
+  function estimateHeight(tier, n) { return tier === 'print' ? SMALL_H * (n <= 2 ? 1 : 2) + 10 : tier === 'big' ? BIG_H : VIP_H; }
+  function startNextBlock(now) {
+    if (!queue.length) return;
+    // let the previously printed block scroll down the paper before starting the next one (no overlaps)
+    const lastDone = blocks.length ? blocks[blocks.length - 1] : null;
+    if (lastDone && lastDone.done) {
+      const first = queue[0];
+      const n = first.tier === 'print' ? Math.min(4, queue.filter((j, i) => j.tier === 'print' && queue.slice(0, i).every((q) => q.tier === 'print')).length) : 1;
+      const h = estimateHeight(first.tier, n);
+      if (blockTopY(lastDone) < PRINT_Y + 4 + h + 30) return;
+    }
+    const first = queue[0];
+    if (first.tier === 'print') {
+      const run = []; for (const j of queue) { if (j.tier !== 'print' || run.length === 4) break; run.push(j); }
+      const vipWaiting = queue.some((j) => j.tier === 'vip');
+      if (run.length < 2 && !vipWaiting) {
+        if (!smallWaitUntil) smallWaitUntil = now + (CFG.settings.smallBatchWaitMs || 1400);
+        if (now < smallWaitUntil) return; // give a partner time to arrive so small prints pack 2-up
+      }
+      smallWaitUntil = 0;
+      const take = run.length >= 3 ? Math.min(4, run.length) : run.length;
+      const jobs = queue.splice(0, take);
+      current = layoutBlock(jobs, 'print'); current.fixedTop = PRINT_Y + 4;
+    } else {
+      smallWaitUntil = 0;
+      current = layoutBlock([queue.shift()], first.tier); current.fixedTop = PRINT_Y + 4;
+    }
+    current.revealed = 0;
+    headActive = true;
+  }
+
+  // ---------- drawing content into the paper buffer ----------
+  function drawSmallItem(c, job, cx, top, cellW) {
+    const r = 92;
+    const cy = top + 26 + r;
+    drawAvatar(c, job, cx, cy, r, { color: '#3b3f47', width: 7, inner: 'rgba(255,255,255,.5)' });
+    // gift mini badge
+    c.save();
+    const label = (job.repeatCount > 1 ? 'x' + job.repeatCount + ' ' : '') + fmtCoins(job.coins) + ' \u25C6';
+    c.font = '800 22px ' + SANS; const tw = c.measureText(label).width + 26;
+    rr(c, cx + r - tw + 14, cy + r - 30, tw, 36, 18); c.fillStyle = '#fe2c55'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke();
+    c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(label, cx + r - tw / 2 + 14, cy + r - 12);
+    c.restore();
+    const name = '@' + job.username;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    fitText(c, name, cellW - 40, 40, '900', FONT);
+    c.lineWidth = 6; c.strokeStyle = 'rgba(255,255,255,.7)'; c.strokeText(name, cx, cy + r + 48);
+    c.fillStyle = '#2a2118'; c.fillText(name, cx, cy + r + 48);
+  }
+
+  function pill(c, text, cx, cy, bgCol, fg, size, border) {
+    c.font = '900 ' + size + 'px ' + SANS;
+    const tw = c.measureText(text).width + size * 1.6, th = size * 1.9;
+    rr(c, cx - tw / 2, cy - th / 2, tw, th, th / 2);
+    c.fillStyle = bgCol; c.fill();
+    if (border) { c.lineWidth = 4; c.strokeStyle = border; c.stroke(); }
+    c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, cx, cy + 1);
+    return tw;
+  }
+
+  function drawBigItem(c, job, top) {
+    const cx = PW / 2, r = 205;
+    const cy = top + 36 + r;
+    // soft printed halo
+    c.save(); c.beginPath(); c.arc(cx, cy, r + 34, 0, 7); c.fillStyle = 'rgba(255,201,60,.22)'; c.fill(); c.restore();
+    drawAvatar(c, job, cx, cy, r, { color: goldRing(c, cx, cy, r), width: 16, inner: '#fff3c4' });
+    // outer thin ring
+    c.beginPath(); c.arc(cx, cy, r + 30, 0, 7); c.lineWidth = 4; c.strokeStyle = '#b8860b'; c.stroke();
+    const name = '@' + job.username;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    fitText(c, name, CONTENT_R - CONTENT_L - 20, 72, '900', FONT);
+    c.lineWidth = 10; c.strokeStyle = 'rgba(255,255,255,.75)'; c.strokeText(name, cx, cy + r + 78);
+    c.fillStyle = '#2a1d0e'; c.fillText(name, cx, cy + r + 78);
+    const label = 'BIG  \u00B7  ' + job.giftName + (job.repeatCount > 1 ? ' x' + job.repeatCount : '') + '  \u00B7  ' + fmtCoins(job.coins) + ' coins';
+    pill(c, label.toUpperCase(), cx, cy + r + 156, '#1d1a16', '#ffd75a', 30, '#d4a017');
+  }
+  function goldRing(c, cx, cy, r) {
+    const g = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    g.addColorStop(0, '#fff1a8'); g.addColorStop(0.25, '#d4a017'); g.addColorStop(0.5, '#fff6c9'); g.addColorStop(0.75, '#b8860b'); g.addColorStop(1, '#f7d774');
+    return g;
+  }
+
+  function starPath(c, cx, cy, outer, inner, points, rot) {
+    c.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const rr2 = i % 2 ? inner : outer; const a = rot + i * Math.PI / points;
+      const x = cx + Math.cos(a) * rr2, y = cy + Math.sin(a) * rr2;
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.closePath();
+  }
+
+  function wing(c, cx, cy, dir) {
+    // layered feather wing sweeping outward from the crest
+    c.save(); c.translate(cx, cy); c.scale(dir, 1);
+    const feathers = [
+      [0, -150, 120, -190, 250, -150, 300, -80, 150, -110],
+      [0, -100, 140, -120, 290, -60, 330, 0, 160, -50],
+      [0, -40, 150, -40, 300, 30, 320, 90, 150, 30],
+      [0, 20, 130, 40, 250, 120, 270, 170, 120, 100],
+      [0, 80, 100, 110, 190, 190, 200, 230, 90, 160],
+    ];
+    feathers.forEach((f, i) => {
+      c.beginPath(); c.moveTo(f[0], f[1]); c.quadraticCurveTo(f[2], f[3], f[4], f[5]); c.quadraticCurveTo(f[6], f[7], f[8], f[9]); c.closePath();
+      const g = c.createLinearGradient(0, -150, 300, 200);
+      g.addColorStop(0, i % 2 ? '#ffd75a' : '#e8b62c'); g.addColorStop(0.5, '#c8891a'); g.addColorStop(1, '#8a5a0a');
+      c.fillStyle = g; c.fill();
+      c.lineWidth = 4; c.strokeStyle = '#5a2a05'; c.stroke();
+      c.beginPath(); c.moveTo(f[0] + 10, (f[1] + f[9]) / 2); c.quadraticCurveTo(f[2], (f[3] + f[9]) / 2 + 10, f[4] - 20, (f[5] + f[7]) / 2);
+      c.lineWidth = 3; c.strokeStyle = 'rgba(255,245,200,.7)'; c.stroke();
+    });
+    c.restore();
+  }
+
+  function crown(c, cx, cy, s) {
+    c.save(); c.translate(cx, cy); c.scale(s, s);
+    c.beginPath(); c.moveTo(-60, 30); c.lineTo(-70, -30); c.lineTo(-35, -2); c.lineTo(0, -48); c.lineTo(35, -2); c.lineTo(70, -30); c.lineTo(60, 30); c.closePath();
+    const g = c.createLinearGradient(0, -48, 0, 30); g.addColorStop(0, '#fff3b0'); g.addColorStop(0.5, '#f2c230'); g.addColorStop(1, '#b07d0a');
+    c.fillStyle = g; c.fill(); c.lineWidth = 5; c.strokeStyle = '#6b3f05'; c.stroke();
+    rr(c, -62, 26, 124, 18, 6); c.fillStyle = '#d9a319'; c.fill(); c.stroke();
+    for (const [x, y, col] of [[-70, -34, '#ff3b5c'], [0, -52, '#25c6f4'], [70, -34, '#ff3b5c']]) { c.beginPath(); c.arc(x, y, 9, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 3; c.strokeStyle = '#6b3f05'; c.stroke(); }
+    for (const x of [-34, 0, 34]) { c.beginPath(); c.arc(x, 35, 5, 0, 7); c.fillStyle = x === 0 ? '#e0203a' : '#1f6fd1'; c.fill(); }
+    c.restore();
+  }
+
+  function drawVipItem(c, job, top) {
+    const cx = PW / 2;
+    const cy = top + 372;
+    // banner ribbon behind
+    c.save();
+    c.beginPath(); c.moveTo(cx - 330, top + 640); c.lineTo(cx + 330, top + 640); c.lineTo(cx + 300, top + 690); c.lineTo(cx + 330, top + 740); c.lineTo(cx - 330, top + 740); c.lineTo(cx - 300, top + 690); c.closePath();
+    const rb = c.createLinearGradient(0, top + 640, 0, top + 740); rb.addColorStop(0, '#b3122b'); rb.addColorStop(0.5, '#e0233f'); rb.addColorStop(1, '#7d0a1d');
+    c.fillStyle = rb; c.fill(); c.lineWidth = 5; c.strokeStyle = '#f2c230'; c.stroke();
+    c.restore();
+
+    // wings
+    wing(c, cx - 190, cy + 10, -1);
+    wing(c, cx + 190, cy + 10, 1);
+
+    // star crest (red with gold outline)
+    c.save();
+    c.shadowColor = 'rgba(80,0,10,.35)'; c.shadowBlur = 24; c.shadowOffsetY = 10;
+    starPath(c, cx, cy, 262, 196, 5, -Math.PI / 2);
+    c.fillStyle = '#f2c230'; c.fill();
+    c.restore();
+    starPath(c, cx, cy, 246, 184, 5, -Math.PI / 2);
+    const sg = c.createRadialGradient(cx - 60, cy - 80, 20, cx, cy, 260);
+    sg.addColorStop(0, '#ff4b5f'); sg.addColorStop(0.6, '#d4142f'); sg.addColorStop(1, '#8c0a1f');
+    c.fillStyle = sg; c.fill();
+    starPath(c, cx, cy, 222, 168, 5, -Math.PI / 2); c.lineWidth = 4; c.strokeStyle = 'rgba(255,215,90,.8)'; c.stroke();
+
+    // avatar in the middle of the crest
+    const r = 160;
+    drawAvatar(c, job, cx, cy + 6, r, { color: goldRing(c, cx, cy, r), width: 16, inner: '#fff3c4' });
+
+    // crown on top
+    crown(c, cx, top + 104, 1.15);
+
+    // small gold stars at the sides
+    for (const [sx, sy, sr] of [[cx - 300, cy - 190, 22], [cx + 300, cy - 190, 22], [cx - 320, cy + 180, 16], [cx + 320, cy + 180, 16]]) {
+      starPath(c, sx, sy, sr, sr * 0.45, 5, -Math.PI / 2); c.fillStyle = '#f2c230'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#7a4b05'; c.stroke();
+    }
+
+    // username + banner text
+    const name = '@' + job.username;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    fitText(c, name, 560, 60, '900', FONT);
+    c.lineWidth = 8; c.strokeStyle = 'rgba(60,0,10,.6)'; c.strokeText(name, cx, top + 690);
+    c.fillStyle = '#fff6d6'; c.fillText(name, cx, top + 690);
+
+    // VIP label above crown area sides: coin badge
+    const label = 'LEGENDARY VIPP  \u00B7  ' + job.giftName + (job.repeatCount > 1 ? ' x' + job.repeatCount : '') + '  \u00B7  ' + fmtCoins(job.coins) + ' coins';
+    pill(c, label.toUpperCase(), cx, top + 26, '#1a1208', '#ffd75a', 28, '#f2c230');
+  }
+
+  function drawBlockContent(b) {
+    const c = bctx;
+    c.save();
+    if (b.tier === 'print') {
+      const n = b.jobs.length;
+      const cw = (CONTENT_R - CONTENT_L) / (n === 1 ? 1 : 2);
+      b.jobs.forEach((job, i) => {
+        const col = n === 1 ? 0 : i % 2, row = n === 1 ? 0 : Math.floor(i / 2);
+        const colsInRow = n === 3 && row === 1 ? 1 : (n === 1 ? 1 : 2);
+        const cx = colsInRow === 1 ? PW / 2 : CONTENT_L + cw * col + cw / 2;
+        drawSmallItem(c, job, cx, blockTopY(b) + row * SMALL_H, colsInRow === 1 ? CONTENT_R - CONTENT_L : cw);
+      });
+      // faint dotted separator under the block
+      c.strokeStyle = 'rgba(120,90,50,.22)'; c.setLineDash([4, 12]); c.lineWidth = 3;
+      c.beginPath(); c.moveTo(CONTENT_L, blockBotY(b) + 12); c.lineTo(CONTENT_R, blockBotY(b) + 12); c.stroke(); c.setLineDash([]);
+    } else if (b.tier === 'big') drawBigItem(c, b.jobs[0], blockTopY(b));
+    else drawVipItem(c, b.jobs[0], blockTopY(b));
+    c.restore();
+  }
+
+  // stamp newly revealed strip(s) of the current block into the buffer, left-to-right / right-to-left per band
+  function stampProgress() {
+    if (!current) return;
+    const b = current;
+    const target = clamp(scroll - b.top, 0, b.height);
+    if (target <= b.revealed && target < b.height) { updateHead(b); return; }
+    const from = b.revealed, to = target;
+    const c = bctx;
+    // iterate bands covered
+    let y = from;
+    while (y < to - 0.001) {
+      const band = Math.floor(y / BAND);
+      const bandEnd = Math.min(to, (band + 1) * BAND, b.height);
+      const dir = band % 2 === 0 ? 1 : -1;
+      const f0 = (y - band * BAND) / BAND, f1 = (bandEnd - band * BAND) / BAND;
+      // full band width revealed? For completed portion of band, reveal the swept part only.
+      const x0f = dir === 1 ? 0 : 1 - f1, x1f = dir === 1 ? f1 : 1;
+      // Earlier part of this band (from band start to y) was already stamped; stamp the whole swept region up to f1
+      const sx0 = dir === 1 ? 0 : 1 - f1;
+      const sx1 = dir === 1 ? f1 : 1;
+      c.save();
+      c.beginPath(); c.rect(sx0 * PW, bufY(band * BAND + b.top) - 0.5, (sx1 - sx0) * PW, (bandEnd - band * BAND) + 1); c.clip();
+      // clip vertically to this band
+      c.beginPath(); c.rect(0, bufY(b.top + band * BAND) - 0.5, PW, BAND + 1); c.clip();
+      drawBlockContent(b);
+      c.restore();
+      // when a band completes, make sure the full band width is stamped (covers rounding)
+      if (bandEnd >= (band + 1) * BAND - 0.001 || bandEnd >= b.height) {
+        c.save(); c.beginPath(); c.rect(0, bufY(b.top + band * BAND) - 0.5, PW, Math.min(BAND, b.height - band * BAND) + 1); c.clip();
+        drawBlockContent(b); c.restore();
+      }
+      y = bandEnd;
+    }
+    b.revealed = to;
+    updateHead(b);
+    if (b.revealed >= b.height - 0.001) {
+      // final full stamp to guarantee nothing missing
+      c.save(); c.beginPath(); c.rect(0, bufY(b.top) - 1, PW, b.height + 2); c.clip(); drawBlockContent(b); c.restore();
+      b.done = true; totalPrinted += b.jobs.length;
+      for (const j of b.jobs) if (ws && ws.readyState === 1 && j.id != null) { try { ws.send(JSON.stringify({ type: 'printed', id: j.id })); } catch {} }
+      current = null; headActive = false;
+    }
+  }
+  function updateHead(b) {
+    if (!b || b.done) return;
+    const band = Math.floor(Math.min(b.revealed, b.height - 0.01) / BAND);
+    const f = clamp((b.revealed - band * BAND) / BAND, 0, 1);
+    headDir = band % 2 === 0 ? 1 : -1;
+    headX = headDir === 1 ? PX + f * PW : PX + (1 - f) * PW;
+  }
+
+  // redraw entire visible buffer content (after scroll) - the buffer itself is in screen space, so
+  // we repaint it each frame shifted: simpler and robust: keep content in paper coords by re-rendering blocks.
+  function repaintBuffer() {
+    bctx.clearRect(0, 0, PW, BUF_H);
+    for (const b of blocks) {
+      const vTop = blockTopY(b), vBot = blockBotY(b);
+      if (vBot < -50 || vTop > BUF_H) continue;
+      if (b.done) { drawBlockContent(b); continue; }
+      if (b !== current) continue;
+      const rev = b.revealed;
+      const fullBands = Math.floor(rev / BAND);
+      if (fullBands > 0) {
+        const hgt = Math.min(b.height, fullBands * BAND);
+        bctx.save(); bctx.beginPath(); bctx.rect(0, vTop - 0.5, PW, hgt + 0.5); bctx.clip(); drawBlockContent(b); bctx.restore();
+      }
+      const bandStart = fullBands * BAND;
+      if (rev > bandStart && bandStart < b.height) {
+        const f = (rev - bandStart) / BAND;
+        const dir = fullBands % 2 === 0 ? 1 : -1;
+        const sx0 = dir === 1 ? 0 : (1 - f) * PW, sw = f * PW;
+        const bh = Math.min(BAND, b.height - bandStart);
+        bctx.save();
+        bctx.beginPath(); bctx.rect(sx0, vTop + bandStart - 0.5, sw, bh + 1); bctx.clip();
+        drawBlockContent(b); bctx.restore();
+      }
+    }
+    // hide anything above the print line (still inside the printer)
+    bctx.clearRect(0, 0, PW, PRINT_Y);
+    for (let i = blocks.length - 1; i >= 0; i--) if (blockTopY(blocks[i]) > H + 400) blocks.splice(i, 1);
+  }
+
+  // ---------- print head carriage ----------
+  function drawPrintHead(t) {
+    const c = ctx;
+    const x = headX, w = 150;
+    const top = RAIL_TOP - 44, bot = PRINT_Y;
+    c.save();
+    // shadow
+    c.fillStyle = 'rgba(0,0,0,.45)'; rr(c, x - w / 2 + 8, top + 10, w, bot - top, 16); c.fill();
+    // carriage body
+    const g = c.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+    g.addColorStop(0, '#3b3f47'); g.addColorStop(0.15, '#aeb4bd'); g.addColorStop(0.35, '#e6e9ee'); g.addColorStop(0.55, '#8d939c'); g.addColorStop(0.8, '#c9ced6'); g.addColorStop(1, '#3a3e45');
+    rr(c, x - w / 2, top, w, bot - top - 26, 16); c.fillStyle = g; c.fill();
+    c.lineWidth = 3; c.strokeStyle = '#1d1f24'; c.stroke();
+    // rail bushings
+    for (const ry of [RAIL_TOP, RAIL_BOT]) {
+      const bg2 = c.createLinearGradient(0, ry - 22, 0, ry + 22);
+      bg2.addColorStop(0, '#2c2f35'); bg2.addColorStop(0.5, '#7d838c'); bg2.addColorStop(1, '#23262b');
+      rr(c, x - w / 2 - 12, ry - 22, w + 24, 44, 10); c.fillStyle = bg2; c.fill(); c.strokeStyle = '#111'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(x - w / 2 - 6, ry - 16, w + 12, 3);
+    }
+    // panel inset
+    rr(c, x - w / 2 + 18, top + 14, w - 36, 34, 8); c.fillStyle = '#15171c'; c.fill();
+    c.fillStyle = '#9aa2af'; c.font = '900 18px ' + SANS; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VP-LIVE', x, top + 31);
+    // LED
+    const ledOn = headActive;
+    const pulse = ledOn ? 0.7 + 0.3 * Math.sin(t / 90) : 0.35;
+    c.beginPath(); c.arc(x + w / 2 - 30, top + 66, 9, 0, 7);
+    c.fillStyle = ledOn ? 'rgba(60,255,140,' + pulse + ')' : '#345'; c.fill();
+    if (ledOn) { c.save(); c.shadowColor = '#3cff8c'; c.shadowBlur = 22; c.fill(); c.restore(); }
+    c.lineWidth = 2; c.strokeStyle = '#0c0d10'; c.stroke();
+    // vents
+    c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 3;
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.moveTo(x - w / 2 + 22, top + 58 + i * 9); c.lineTo(x + 10, top + 58 + i * 9); c.stroke(); }
+    // nozzle
+    c.beginPath(); c.moveTo(x - 34, bot - 30); c.lineTo(x + 34, bot - 30); c.lineTo(x + 14, bot - 4); c.lineTo(x - 14, bot - 4); c.closePath();
+    const ng = c.createLinearGradient(x - 34, 0, x + 34, 0); ng.addColorStop(0, '#555a62'); ng.addColorStop(0.5, '#d5d9df'); ng.addColorStop(1, '#4a4e55');
+    c.fillStyle = ng; c.fill(); c.strokeStyle = '#15171b'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#1a1a1a'; c.fillRect(x - 8, bot - 6, 16, 6);
+    if (headActive) { // ink glow at nozzle tip
+      const ig = c.createRadialGradient(x, bot + 2, 1, x, bot + 2, 26);
+      ig.addColorStop(0, 'rgba(255,120,180,.55)'); ig.addColorStop(1, 'rgba(255,120,180,0)');
+      c.fillStyle = ig; c.beginPath(); c.arc(x, bot + 2, 26, 0, 7); c.fill();
+    }
+    // cable chain hint
+    c.restore();
+  }
+
+  // ---------- legend ----------
+  function drawLegend() {
+    const c = ctx;
+    const items = [
+      { kind: 'small', title: 'Print', sub: '(' + (CFG.tiers.print.minCoins || 1) + '+ coins)' },
+      { kind: 'big', title: 'Big', sub: '(' + (CFG.tiers.big.minCoins || 10) + '+ coins)' },
+      { kind: 'vip', title: 'Legendary', sub: 'VIPP (' + (CFG.tiers.vip.minCoins || 100) + '+ coins)' },
+    ];
+    let y = 560;
+    c.save();
+    c.textAlign = 'center';
+    for (const it of items) {
+      const x = LEGEND_X;
+      if (it.kind === 'small') {
+        c.beginPath(); c.arc(x, y, 40, 0, 7); c.fillStyle = 'rgba(12,12,16,.72)'; c.fill();
+        c.lineWidth = 6; c.strokeStyle = '#f4f6fa'; c.stroke();
+        c.beginPath(); c.arc(x, y, 26, 0, 7); c.fillStyle = '#cfd5df'; c.fill();
+      } else if (it.kind === 'big') {
+        c.beginPath(); c.arc(x, y + 6, 70, 0, 7); c.fillStyle = 'rgba(12,12,16,.72)'; c.fill();
+        c.lineWidth = 8; c.strokeStyle = '#ffd75a'; c.stroke();
+        c.beginPath(); c.arc(x, y + 6, 50, 0, 7); c.fillStyle = '#e9edf3'; c.fill();
+      } else {
+        c.save(); c.translate(x, y + 8); c.scale(0.36, 0.36);
+        wing(c, -170, 0, -1); wing(c, 170, 0, 1);
+        starPath(c, 0, 0, 250, 186, 5, -Math.PI / 2); c.fillStyle = '#f2c230'; c.fill();
+        starPath(c, 0, 0, 232, 172, 5, -Math.PI / 2); c.fillStyle = '#d4142f'; c.fill();
+        c.beginPath(); c.arc(0, 6, 120, 0, 7); c.fillStyle = '#e9edf3'; c.fill(); c.lineWidth = 18; c.strokeStyle = '#f2c230'; c.stroke();
+        crown(c, 0, -215, 1.1);
+        c.restore();
+      }
+      const ty = it.kind === 'small' ? y + 78 : it.kind === 'big' ? y + 116 : y + 128;
+      c.font = '900 34px ' + FONT; c.lineWidth = 8; c.strokeStyle = 'rgba(0,0,0,.85)';
+      c.strokeText(it.title, x, ty); c.fillStyle = '#ffffff'; c.fillText(it.title, x, ty);
+      c.font = '800 25px ' + SANS; c.lineWidth = 7;
+      c.strokeText(it.sub, x, ty + 36); c.fillStyle = it.kind === 'vip' ? '#ffd75a' : '#f1f3f7'; c.fillText(it.sub, x, ty + 36);
+      y += it.kind === 'small' ? 190 : it.kind === 'big' ? 250 : 270;
+    }
+    c.restore();
+  }
+
+  // ---------- campfire ----------
+  const sparks = [];
+  function flameShape(c, cx, base, w, h, sway, col) {
+    c.beginPath();
+    c.moveTo(cx - w / 2, base);
+    c.bezierCurveTo(cx - w / 2, base - h * 0.45, cx - w * 0.15 + sway, base - h * 0.55, cx + sway * 1.4, base - h);
+    c.bezierCurveTo(cx + w * 0.2 + sway, base - h * 0.55, cx + w / 2, base - h * 0.45, cx + w / 2, base);
+    c.closePath(); c.fillStyle = col; c.fill();
+  }
+  function drawCampfire(t) {
+    if (!showCampfire) return;
+    const c = ctx;
+    c.save();
+    // warm glow behind bottom area
+    const glow = c.createRadialGradient(540, 1900, 60, 540, 1860, 760);
+    const fl = 0.85 + 0.15 * Math.sin(t / 130) * Math.sin(t / 311);
+    glow.addColorStop(0, 'rgba(255,150,40,' + 0.55 * fl + ')'); glow.addColorStop(0.45, 'rgba(230,80,20,' + 0.28 * fl + ')'); glow.addColorStop(1, 'rgba(120,30,10,0)');
+    c.fillStyle = glow; c.fillRect(0, 1300, W, 620);
+    c.globalCompositeOperation = 'lighter';
+    const flames = [[180, 1.0], [420, 1.25], [660, 1.1], [900, 0.95], [300, 0.8], [780, 0.85], [540, 1.35]];
+    flames.forEach(([fx, s], i) => {
+      const sway = Math.sin(t / 170 + i * 1.7) * 18 * s + Math.sin(t / 90 + i) * 6;
+      const h = (250 + 40 * Math.sin(t / 120 + i * 2)) * s;
+      flameShape(c, fx, 1940, 190 * s, h, sway, 'rgba(200,40,10,.22)');
+      flameShape(c, fx, 1940, 130 * s, h * 0.78, sway * 0.8, 'rgba(255,120,20,.26)');
+      flameShape(c, fx, 1940, 70 * s, h * 0.5, sway * 0.5, 'rgba(255,210,80,.30)');
+    });
+    // logs
+    c.globalCompositeOperation = 'source-over';
+    c.save(); c.globalAlpha = 0.85;
+    for (const [lx, ly, ang] of [[380, 1898, -0.12], [700, 1898, 0.12], [540, 1912, 0]]) {
+      c.save(); c.translate(lx, ly); c.rotate(ang);
+      rr(c, -170, -22, 340, 44, 20); const lg = c.createLinearGradient(0, -22, 0, 22); lg.addColorStop(0, '#5a3418'); lg.addColorStop(1, '#2a160a'); c.fillStyle = lg; c.fill();
+      c.restore();
+    }
+    // embers in logs
+    for (let i = 0; i < 14; i++) { const ex = 380 + i * 24; c.beginPath(); c.arc(ex, 1904 + (i % 3) * 4, 4, 0, 7); c.fillStyle = 'rgba(255,' + (90 + (i * 37) % 100) + ',30,' + (0.5 + 0.4 * Math.sin(t / 100 + i)) + ')'; c.fill(); }
+    c.restore();
+    // sparks
+    if (sparks.length < 70 && Math.random() < 0.6) sparks.push({ x: 260 + Math.random() * 560, y: 1880 + Math.random() * 30, vx: (Math.random() - 0.5) * 0.8, vy: -1.2 - Math.random() * 2.2, life: 1, r: 1.5 + Math.random() * 2.5 });
+    c.globalCompositeOperation = 'lighter';
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i]; s.x += s.vx + Math.sin(t / 200 + i) * 0.4; s.y += s.vy; s.life -= 0.008;
+      if (s.life <= 0 || s.y < 1380) { sparks.splice(i, 1); continue; }
+      c.beginPath(); c.arc(s.x, s.y, s.r, 0, 7); c.fillStyle = 'rgba(255,' + Math.floor(150 + 80 * s.life) + ',60,' + s.life + ')'; c.fill();
+    }
+    c.restore();
+  }
+
+  // ---------- main loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const S = CFG.settings || {};
+    if (!current) startNextBlock(now);
+    // Older prints keep scrolling down; the block being printed stays parked under the print head
+    // and is revealed top-to-bottom, strip by strip, as the head sweeps across.
+    // Between prints, feed the paper faster while jobs are waiting, so the next portrait starts soon
+    // after the previous one has moved down (no long blank stretches, no growing backlog).
+    let scrollRate = S.scrollSpeed || 46;
+    if (!current && queue.length) scrollRate = Math.max(scrollRate, S.catchUpScrollSpeed || 240);
+    scroll += scrollRate * dt;
+    if (current) {
+      const b = current;
+      const waitingImg = b.revealed === 0 && b.jobs.some((j) => !j.img.ok && !j.img.failed) && now - (b.waitStart || (b.waitStart = now)) < 1500;
+      if (!waitingImg) b.revealed = Math.min(b.height, b.revealed + (S.printSpeed || 330) * dt);
+      updateHead(b);
+      if (b.revealed >= b.height - 0.001) {
+        b.done = true; totalPrinted += b.jobs.length;
+        // release the finished block onto the moving paper at its current screen position
+        b.top = scroll + PRINT_Y - (b.fixedTop + b.height);
+        b.fixedTop = null;
+        nextTop = Math.max(nextTop, b.top + b.height + 26);
+        for (const j of b.jobs) if (ws && ws.readyState === 1 && j.id != null) { try { ws.send(JSON.stringify({ type: 'printed', id: j.id })); } catch {} }
+        current = null; headActive = false;
+      }
+    }
+    // keep nextTop from drifting: paper coords are absolute; fine.
+
+    repaintBuffer();
+
+    // compose
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.drawImage(bg, 0, 0, W, H);
+    drawPaperBase();
+    // buffer content
+    ctx.save();
+    ctx.beginPath(); ctx.rect(PX, PAPER_TOP - 2, PW, H - PAPER_TOP + 2); ctx.clip();
+    ctx.drawImage(buf, PX, 0, PW, BUF_H);
+    ctx.restore();
+
+    // shadow of the printer slot on paper (top)
+    const sh = ctx.createLinearGradient(0, PAPER_TOP - 40, 0, PAPER_TOP + 50);
+    sh.addColorStop(0, 'rgba(0,0,0,.75)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sh; ctx.fillRect(PX, PAPER_TOP - 40, PW, 90);
+    // printer lip over paper top
+    ctx.fillStyle = metalGrad(ctx, 0, W, [[0, '#2e3137'], [0.5, '#6d737c'], [1, '#2e3137']]); ctx.fillRect(PX - 30, PAPER_TOP - 46, PW + 60, 12);
+
+    // bottom fade of paper into dark + campfire
+    const bf = ctx.createLinearGradient(0, FADE_START, 0, H);
+    bf.addColorStop(0, 'rgba(7,7,10,0)'); bf.addColorStop(0.55, 'rgba(7,7,10,.55)'); bf.addColorStop(1, 'rgba(7,7,10,.92)');
+    ctx.fillStyle = bf; ctx.fillRect(0, FADE_START, W, H - FADE_START);
+
+    drawCampfire(now);
+    drawPrintHead(now);
+    drawLegend();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- networking ----------
+  let ws = null;
+  function setBadge(text, cls) { badge.textContent = text; badge.className = cls || ''; }
+  function applyStatus(s) {
+    if (!s) return;
+    if (typeof s.showCampfire === 'boolean') showCampfire = s.showCampfire;
+    if (s.tiktok && s.tiktok.status === 'connected') setBadge('LIVE @' + s.tiktok.username, 'live');
+    else if (s.demoMode) setBadge('DEMO MODE', 'demo');
+    else setBadge('WAITING FOR GIFTS', 'off');
+  }
+  function clearPaper() { queue.length = 0; blocks.length = 0; current = null; headActive = false; nextTop = scroll + 30; }
+  function handleMsg(m) {
+    if (m.type === 'hello') { if (m.config) { CFG = m.config; showCampfire = !!CFG.settings.showCampfire; } applyStatus(m.status); }
+    else if (m.type === 'print' && m.job) insertJob(Object.assign({}, m.job));
+    else if (m.type === 'status') applyStatus(m);
+    else if (m.type === 'settings') { if (typeof m.showCampfire === 'boolean') showCampfire = m.showCampfire; }
+    else if (m.type === 'clear') clearPaper();
+  }
+  function connectGame() {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    ws.onmessage = (ev) => { try { handleMsg(JSON.parse(ev.data)); } catch (e) { errors.push(String(e)); } };
+    ws.onclose = () => { setBadge('RECONNECTING...', 'off'); setTimeout(connectGame, 2000); };
+  }
+
+  // ---- TikFinity fallback (?tikfinity=1) ----
+  const tfStreak = new Map();
+  let tfSeq = 0;
+  function tierOf(coins) { return coins >= (CFG.tiers.vip.minCoins || 100) ? 'vip' : coins >= (CFG.tiers.big.minCoins || 10) ? 'big' : 'print'; }
+  function handleTikFinity(msg) {
+    const ev = msg.event || msg.type; const d = msg.data || msg;
+    if (ev !== 'gift') return;
+    const uid = d.uniqueId || d.userId || 'u';
+    const rc = Math.max(1, Number(d.repeatCount) || 1);
+    let count = rc;
+    if (Number(d.giftType) === 1) {
+      const key = uid + '|' + d.giftId; const lastRc = tfStreak.get(key) || 0;
+      count = rc - lastRc;
+      if (d.repeatEnd) tfStreak.delete(key); else tfStreak.set(key, Math.max(lastRc, rc));
+      if (count <= 0) return;
+    }
+    const coins = Math.max(1, Number(d.diamondCount) || 1) * count;
+    const name = d.nickname || uid;
+    insertJob({ id: null, tf: ++tfSeq, username: name, avatarUrl: d.profilePictureUrl || '', tier: tierOf(coins), coins, giftName: d.giftName || 'Gift', repeatCount: count });
+  }
+  function connectTikFinity() {
+    fetch('/config.json').then((r) => r.json()).then((cfg) => { CFG = cfg; showCampfire = !!cfg.settings.showCampfire; }).catch(() => {});
+    const open = () => {
+      const t = new WebSocket('ws://127.0.0.1:21213/');
+      t.onopen = () => setBadge('TIKFINITY CONNECTED', 'live');
+      t.onmessage = (ev) => { try { handleTikFinity(JSON.parse(ev.data)); } catch {} };
+      t.onclose = () => { setBadge('TIKFINITY NOT REACHABLE', 'off'); setTimeout(open, 3000); };
+    };
+    open();
+  }
+
+  if (TIKFINITY) connectTikFinity(); else connectGame();
+  requestAnimationFrame(frame);
+  window.__VP = { queue, blocks, insertJob, clearPaper, errors, get current() { return current; }, get scroll() { return scroll; }, get totalPrinted() { return totalPrinted; } };
+})();
+</script>
+</body>
+</html>
